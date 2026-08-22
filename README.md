@@ -1,5 +1,5 @@
 # MovieFlix --- AI-Powered Movie Recommendation System
-
+Live Link : https://movie-recommendation-1-9vw6.onrender.com
 A full-stack movie recommendation application that combines **machine
 learning, NLP, FastAPI, Streamlit, and the TMDB API** to deliver
 personalized movie recommendations through a modern, Netflix-inspired
