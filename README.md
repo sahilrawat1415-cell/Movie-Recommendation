@@ -1,4 +1,4 @@
-# MovieFlix --- Ml Movie Recommendation System
+# MovieFlix --- ML Movie Recommendation System
 
 A full-stack movie recommendation application that combines **machine
 learning, NLP, FastAPI, Streamlit, and the TMDB API** to deliver
