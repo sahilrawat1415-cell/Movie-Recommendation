@@ -10,7 +10,7 @@ import streamlit as st
 # ============================================================
 
 st.set_page_config(
-    page_title="Movie Recommender",
+    page_title="MovieFlix",
     page_icon="🎬",
     layout="wide",
 )
@@ -30,52 +30,214 @@ TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 st.markdown(
     """
     <style>
-        .block-container {
-            max-width: 1400px;
-            padding-top: 2rem;
-            padding-bottom: 3rem;
+        /* ---------- Global ---------- */
+        .stApp {
+            background: #141414;
+            color: #f5f5f5;
         }
 
-        .app-subtitle {
-            color: #6b7280;
-            font-size: 0.95rem;
-            margin-bottom: 1.5rem;
+        .main .block-container {
+            max-width: 1500px;
+            padding: 1.5rem 3rem 4rem;
+        }
+
+        [data-testid="stHeader"] {
+            background: rgba(20, 20, 20, 0.88);
+        }
+
+        /* ---------- Sidebar ---------- */
+        [data-testid="stSidebar"] {
+            background: #0b0b0b;
+            border-right: 1px solid #242424;
+        }
+
+        [data-testid="stSidebar"] .block-container {
+            padding: 1.5rem 1rem;
+        }
+
+        [data-testid="stSidebar"] h2 {
+            color: #e50914;
+            font-weight: 900;
+            letter-spacing: -0.5px;
+        }
+
+        /* ---------- Typography ---------- */
+        .brand {
+            color: #e50914;
+            font-size: 2rem;
+            font-weight: 900;
+            letter-spacing: -1px;
+            margin-bottom: 0;
+        }
+
+        .tagline {
+            color: #a3a3a3;
+            font-size: 0.9rem;
+            margin-top: -0.25rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .section-title {
+            color: #fff;
+            font-size: 1.45rem;
+            font-weight: 750;
+            margin: 1.8rem 0 0.8rem;
         }
 
         .movie-title {
-            font-size: 0.9rem;
-            font-weight: 600;
+            color: #f5f5f5;
+            font-size: 0.92rem;
+            font-weight: 650;
             line-height: 1.2rem;
             min-height: 2.4rem;
-            margin-top: 0.5rem;
+            margin: 0.55rem 0 0.3rem;
             overflow: hidden;
         }
 
         .movie-meta {
-            color: #6b7280;
+            color: #a3a3a3;
+            font-size: 0.78rem;
+        }
+
+        /* ---------- Search ---------- */
+        [data-testid="stTextInput"] input {
+            background: #222;
+            color: #fff;
+            border: 1px solid #444;
+            border-radius: 4px;
+        }
+
+        [data-testid="stTextInput"] input:focus {
+            border-color: #e50914;
+            box-shadow: 0 0 0 1px #e50914;
+        }
+
+        /* ---------- Buttons ---------- */
+        .stButton > button {
+            background: #2a2a2a;
+            color: #fff;
+            border: 1px solid #444;
+            border-radius: 4px;
+            font-weight: 600;
+            transition: all 0.15s ease;
+        }
+
+        .stButton > button:hover {
+            background: #e50914;
+            color: #fff;
+            border-color: #e50914;
+        }
+
+        /* ---------- Select / Slider ---------- */
+        [data-baseweb="select"] > div {
+            background: #222;
+            border-color: #444;
+            color: #fff;
+        }
+
+        /* ---------- Movie Cards ---------- */
+        .movie-card {
+            background: #181818;
+            border-radius: 5px;
+            overflow: hidden;
+            padding-bottom: 0.45rem;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .movie-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+        }
+
+        /* ---------- Hero ---------- */
+        .hero {
+            min-height: 430px;
+            display: flex;
+            align-items: flex-end;
+            padding: 2.5rem;
+            border-radius: 8px;
+            margin: 0.5rem 0 2rem;
+            background:
+                linear-gradient(90deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.7) 38%, rgba(0,0,0,0.1) 100%),
+                linear-gradient(0deg, rgba(20,20,20,0.95) 0%, rgba(20,20,20,0) 45%);
+        }
+
+        .hero-content {
+            max-width: 620px;
+        }
+
+        .hero-kicker {
+            color: #e50914;
             font-size: 0.85rem;
+            font-weight: 800;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
         }
 
-        .detail-card {
-            border: 1px solid rgba(128, 128, 128, 0.2);
-            border-radius: 14px;
-            padding: 1.2rem;
+        .hero-title {
+            color: #fff;
+            font-size: 3rem;
+            line-height: 1.05;
+            font-weight: 900;
+            margin: 0.35rem 0 0.7rem;
+        }
+
+        .hero-meta {
+            color: #ddd;
+            font-size: 0.9rem;
+            margin-bottom: 0.8rem;
+        }
+
+        .hero-description {
+            color: #d0d0d0;
+            font-size: 0.98rem;
+            line-height: 1.55;
+            max-width: 580px;
+        }
+
+        /* ---------- Details ---------- */
+        .details-panel {
+            background: linear-gradient(135deg, #1c1c1c, #111);
+            border: 1px solid #2b2b2b;
+            border-radius: 8px;
+            padding: 1.5rem;
+        }
+
+        .details-title {
+            color: #fff;
+            font-size: 2.5rem;
+            font-weight: 850;
+            margin-bottom: 0.5rem;
+        }
+
+        .details-meta {
+            color: #b3b3b3;
             margin-bottom: 1rem;
         }
 
-        .section-title {
-            margin-top: 1.5rem;
-            margin-bottom: 1rem;
+        .details-overview {
+            color: #ddd;
+            line-height: 1.65;
         }
 
-        [data-testid="stSidebar"] {
-            border-right: 1px solid rgba(128, 128, 128, 0.15);
+        /* ---------- Dividers / alerts ---------- */
+        hr {
+            border-color: #2b2b2b;
         }
+
+        [data-testid="stAlert"] {
+            background: #1f1f1f;
+            border-color: #333;
+            color: #fff;
+        }
+
+        /* ---------- Hide Streamlit chrome ---------- */
+        #MainMenu {visibility: hidden;}
+        footer {visibility: hidden;}
     </style>
     """,
     unsafe_allow_html=True,
 )
-
 
 # ============================================================
 # SESSION STATE
@@ -289,7 +451,7 @@ def movie_grid(
     columns: int = 6,
     key_prefix: str = "movies",
 ) -> None:
-    """Render movies in a responsive grid."""
+    """Render movies in a Netflix-style poster grid."""
 
     if not movies:
         st.info("No movies available.")
@@ -297,12 +459,10 @@ def movie_grid(
 
     for row_start in range(0, len(movies), columns):
         row_movies = movies[row_start:row_start + columns]
-
-        cols = st.columns(columns)
+        cols = st.columns(columns, gap="small")
 
         for index, movie in enumerate(row_movies):
             with cols[index]:
-
                 movie_id = movie.get("tmdb_id")
                 title = movie.get("title", "Untitled")
                 poster_url = movie.get("poster_url")
@@ -313,7 +473,10 @@ def movie_grid(
                         use_container_width=True,
                     )
                 else:
-                    st.empty()
+                    st.markdown(
+                        "<div style='height:260px;background:#222;border-radius:5px;'></div>",
+                        unsafe_allow_html=True,
+                    )
 
                 st.markdown(
                     f"<div class='movie-title'>{title}</div>",
@@ -321,12 +484,11 @@ def movie_grid(
                 )
 
                 if st.button(
-                    "View Details",
+                    "View",
                     key=f"{key_prefix}_{row_start}_{index}_{movie_id}",
                     use_container_width=True,
-                ):
-                    if movie_id:
-                        go_to_details(movie_id)
+                ) and movie_id:
+                    go_to_details(movie_id)
 
 
 # ============================================================
@@ -334,18 +496,18 @@ def movie_grid(
 # ============================================================
 
 with st.sidebar:
+    st.markdown("<div class='brand'>MOVIEFLIX</div>", unsafe_allow_html=True)
+    st.markdown(
+        "<div class='tagline'>Discover your next favorite movie.</div>",
+        unsafe_allow_html=True,
+    )
 
-    st.markdown("## Movie Recommender")
-
-    if st.button(
-        "Home",
-        use_container_width=True,
-    ):
+    if st.button("Home", use_container_width=True):
         go_home()
 
     st.divider()
 
-    st.markdown("### Home Feed")
+    st.markdown("#### Browse")
 
     home_category = st.selectbox(
         "Category",
@@ -357,30 +519,34 @@ with st.sidebar:
             "upcoming",
         ],
         format_func=lambda value: value.replace("_", " ").title(),
+        label_visibility="collapsed",
     )
 
     grid_columns = st.slider(
-        "Movies per row",
+        "Posters per row",
         min_value=4,
         max_value=8,
         value=6,
     )
+
+    st.divider()
+
+    st.caption("Powered by your ML recommendation engine + TMDB")
 
 
 # ============================================================
 # HEADER
 # ============================================================
 
-st.title("Movie Recommender")
-
 st.markdown(
-    "<div class='app-subtitle'>"
-    "Search for a movie, explore its details, and discover similar movies."
-    "</div>",
+    "<div class='brand'>MOVIEFLIX</div>",
     unsafe_allow_html=True,
 )
 
-st.divider()
+st.markdown(
+    "<div class='tagline'>AI-powered movie discovery and recommendations.</div>",
+    unsafe_allow_html=True,
+)
 
 
 # ============================================================
@@ -462,6 +628,46 @@ def render_home() -> None:
     # HOME FEED
     # --------------------------------------------------------
 
+    # Use the first available movie as a dynamic hero.
+    hero_movies, hero_error = api_get(
+        "/home",
+        params={
+            "category": "trending",
+            "limit": 1,
+        },
+    )
+
+    if not hero_error and hero_movies:
+        hero = hero_movies[0]
+        hero_title = hero.get("title", "Featured Movie")
+        hero_backdrop = hero.get("backdrop_url") or hero.get("poster_url")
+        hero_overview = hero.get("overview") or "Discover something new today."
+
+        background_style = (
+            f"background-image: linear-gradient(90deg, rgba(0,0,0,.96) 0%, "
+            f"rgba(0,0,0,.72) 40%, rgba(0,0,0,.12) 100%), "
+            f"linear-gradient(0deg, #141414 0%, rgba(20,20,20,0) 55%), "
+            f"url('{hero_backdrop}'); background-size: cover; "
+            f"background-position: center;"
+        ) if hero_backdrop else "background: linear-gradient(90deg, #1c1c1c, #111);"
+
+        st.markdown(
+            f"""
+            <div class="hero" style="{background_style}">
+                <div class="hero-content">
+                    <div class="hero-kicker">Featured</div>
+                    <div class="hero-title">{hero_title}</div>
+                    <div class="hero-description">{hero_overview}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        hero_id = hero.get("tmdb_id")
+        if hero_id and st.button("View Featured Movie", key="hero_movie"):
+            go_to_details(hero_id)
+
     category_name = home_category.replace(
         "_", " "
     ).title()
@@ -542,13 +748,35 @@ def render_details() -> None:
     # MOVIE INFORMATION
     # --------------------------------------------------------
 
-    poster_col, info_col = st.columns(
-        [1, 2.5],
-        gap="large",
-    )
+    backdrop_url = data.get("backdrop_url")
+
+    if backdrop_url:
+        st.markdown(
+            f"""
+            <div class="hero" style="
+                background-image:
+                    linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.65) 45%, rgba(0,0,0,.15) 100%),
+                    linear-gradient(0deg, #141414 0%, rgba(20,20,20,0) 60%),
+                    url('{backdrop_url}');
+                background-size: cover;
+                background-position: center;
+            ">
+                <div class="hero-content">
+                    <div class="hero-kicker">Movie Details</div>
+                    <div class="hero-title">{title}</div>
+                    <div class="hero-meta">{release_date} &nbsp; • &nbsp; {genre_text}</div>
+                    <div class="hero-description">
+                        {data.get("overview") or "No overview available."}
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    poster_col, info_col = st.columns([1, 2.5], gap="large")
 
     with poster_col:
-
         poster_url = data.get("poster_url")
 
         if poster_url:
@@ -560,44 +788,23 @@ def render_details() -> None:
             st.info("Poster unavailable.")
 
     with info_col:
-
         st.markdown(
-            f"## {title}"
-        )
-
-        st.markdown(
-            f"**Release:** {release_date}"
+            f"<div class='details-title'>{title}</div>",
+            unsafe_allow_html=True,
         )
 
         st.markdown(
-            f"**Genres:** {genre_text}"
+            f"<div class='details-meta'>{release_date} &nbsp; • &nbsp; {genre_text}</div>",
+            unsafe_allow_html=True,
         )
 
-        st.divider()
-
-        st.markdown("### Overview")
-
-        st.write(
-            data.get("overview")
-            or "No overview available."
+        st.markdown(
+            f"<div class='details-overview'>"
+            f"{data.get('overview') or 'No overview available.'}"
+            f"</div>",
+            unsafe_allow_html=True,
         )
 
-    # --------------------------------------------------------
-    # BACKDROP
-    # --------------------------------------------------------
-
-    backdrop_url = data.get("backdrop_url")
-
-    if backdrop_url:
-
-        st.divider()
-
-        st.markdown("### Backdrop")
-
-        st.image(
-            backdrop_url,
-            use_container_width=True,
-        )
 
     # --------------------------------------------------------
     # RECOMMENDATIONS
