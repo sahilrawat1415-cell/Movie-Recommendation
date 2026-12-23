@@ -252,11 +252,14 @@ function createMovieCard(movie) {
     ? el("img", { src: movie.poster_url, alt: `${movie.title} poster`, loading: "lazy" })
     : el("div", { class: "poster-fallback" }, movie.title);
 
+  const isNew = movie.source_type === "tmdb_live" || (movie.year && Number(movie.year) >= 2018);
   const leftBadge = movie.same_franchise
     ? el("span", { class: "badge-franchise" }, "Franchise")
     : movie.match_percent
       ? el("span", { class: "badge-match" }, `${movie.match_percent}% match`)
-      : null;
+      : isNew
+        ? el("span", { class: "badge-live" }, "Live")
+        : null;
 
   const rightBadge = rating ? el("span", { class: "badge-dark" }, `★ ${rating}`) : null;
 
@@ -344,7 +347,11 @@ function createMovieCard(movie) {
       "div",
       { class: "card-body" },
       el("h3", { class: "card-title" }, movie.title),
-      el("div", { class: "card-meta" }, [year, genresText].filter(Boolean).join(" · ") || "Movie"),
+      el(
+        "div",
+        { class: "card-meta" },
+        [year, isNew && movie.match_percent ? "TMDB Live" : "", genresText].filter(Boolean).join(" · ") || "Movie"
+      ),
       whyPills.length ? el("div", { class: "card-why" }, whyPills) : null
     )
   );
@@ -506,7 +513,10 @@ async function loadDiscoverFeed({ append = false, updateHero = false } = {}) {
       state.browseItems = append ? [...state.browseItems, ...data.results] : data.results;
       state.browseOffset = state.browseItems.length;
       renderGrid(grid, state.browseItems);
-      metaEl.textContent = `${data.total.toLocaleString()} matching movies in local index`;
+      metaEl.textContent =
+        data.source === "tmdb_live"
+          ? `${data.total.toLocaleString()} live TMDB movies matching your filters`
+          : `${data.total.toLocaleString()} matching movies in catalog`;
       loadMoreBtn.hidden = state.browseOffset >= data.total;
       if (updateHero && state.browseItems.length) renderHero(state.browseItems[0]);
     } else {
@@ -618,7 +628,13 @@ async function runMoodSearch(query) {
       min_rating: minRating,
     });
     const data = await apiFetch(`/api/recommend/mood?${params.toString()}`);
-    meta.append(el("span", {}, `${data.results.length} matches in ${data.latency_ms} ms`));
+    meta.append(
+      el(
+        "span",
+        {},
+        `${data.results.length} matches (${data.live_candidates_scored ? `${data.live_candidates_scored} live TMDB + ` : ""}45k catalog) in ${data.latency_ms} ms`
+      )
+    );
     if (data.matched_terms.length) {
       meta.append(el("span", {}, " · Matched terms: "));
       for (const term of data.matched_terms.slice(0, 10)) {
@@ -678,7 +694,7 @@ const runMixerAutocomplete = debounce(async (query) => {
     return;
   }
   try {
-    const data = await apiFetch(`/api/search?query=${encodeURIComponent(query)}&limit=6&include_tmdb=false`);
+    const data = await apiFetch(`/api/search?query=${encodeURIComponent(query)}&limit=6&include_tmdb=true`);
     clear(dropdown);
     for (const m of data.results) {
       dropdown.appendChild(
@@ -728,7 +744,7 @@ async function runBlend() {
         quality_weight: qw,
       }),
     });
-    meta.textContent = `Blended ${data.seeds.map((s) => s.title).join(" + ")} · ${data.results.length} matches in ${data.latency_ms} ms`;
+    meta.textContent = `Blended ${data.seeds.map((s) => s.title).join(" + ")} · ${data.results.length} matches (${data.live_candidates_scored ? `${data.live_candidates_scored} live TMDB + ` : ""}45k catalog) in ${data.latency_ms} ms`;
     renderGrid(grid, data.results);
   } catch (err) {
     meta.textContent = err.message;
@@ -862,10 +878,12 @@ async function loadDetailRecs(tmdbId, title, container, metaEl) {
       quality_weight: String(state.detailQuality),
     });
     const data = await apiFetch(`/api/recommend/similar?${params.toString()}`);
-    if (data.source === "hybrid_tfidf") {
+    if (data.source === "hybrid_live") {
+      metaEl.textContent = `Live TMDB (${data.live_candidates_scored} new movies scored) + 45k catalog (${data.latency_ms} ms)`;
+    } else if (data.source === "hybrid_tfidf") {
       metaEl.textContent = `Hybrid TF-IDF + Bayesian quality (${data.latency_ms} ms)`;
-    } else if (data.source === "tmdb_fallback") {
-      metaEl.textContent = "TMDB recommendations (release newer than local dataset)";
+    } else if (data.source === "tmdb_live") {
+      metaEl.textContent = `Live TMDB match analysis (${data.live_candidates_scored || data.results.length} scored, ${data.latency_ms} ms)`;
     } else {
       metaEl.textContent = "No recommendations available for this title yet.";
     }
@@ -1215,10 +1233,15 @@ function switchTab(tabName) {
   if (tabName === "watchlist") renderWatchlist();
   if (tabName === "insights") loadInsights();
   if (tabName === "mixer" && !state.mixerSeeds.length) {
-    state.mixerSeeds = [
-      { tmdb_id: 27205, title: "Inception" },
-      { tmdb_id: 157336, title: "Interstellar" },
-    ];
+    state.mixerSeeds = state.meta && state.meta.tmdb_configured
+      ? [
+          { tmdb_id: 693134, title: "Dune: Part Two" },
+          { tmdb_id: 157336, title: "Interstellar" },
+        ]
+      : [
+          { tmdb_id: 27205, title: "Inception" },
+          { tmdb_id: 157336, title: "Interstellar" },
+        ];
     renderMixerSeeds();
     runBlend();
   }
@@ -1228,6 +1251,17 @@ async function loadMeta() {
   try {
     const meta = await apiFetch("/api/meta");
     state.meta = meta;
+    if (!meta.tmdb_configured) {
+      const heroSlot = document.getElementById("heroSlot");
+      heroSlot.parentNode.insertBefore(
+        el(
+          "div",
+          { class: "source-banner" },
+          "Live TMDB API key is not configured on this server — currently showing the 45k historical dataset only. Add TMDB_API_KEY in Vercel Environment Variables to include brand-new releases, trailers, cast, and live match scoring."
+        ),
+        heroSlot.nextSibling
+      );
+    }
     const gSel = document.getElementById("filterGenre");
     for (const g of meta.genres) gSel.appendChild(el("option", { value: g }, g));
 

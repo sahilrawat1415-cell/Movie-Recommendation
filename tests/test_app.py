@@ -117,7 +117,7 @@ class TestFastAPIRoutes(unittest.TestCase):
     def test_recommend_and_compare_routes(self) -> None:
         sim = self.client.get("/api/recommend/similar?tmdb_id=155&top_n=6")
         self.assertEqual(sim.status_code, 200)
-        self.assertEqual(sim.json()["source"], "hybrid_tfidf")
+        self.assertIn(sim.json()["source"], {"hybrid_live", "hybrid_tfidf"})
         self.assertEqual(len(sim.json()["results"]), 6)
 
         mood = self.client.get("/api/recommend/mood?query=heist+robbery+detective&top_n=6")
@@ -136,6 +136,50 @@ class TestFastAPIRoutes(unittest.TestCase):
         legacy = self.client.get("/recommend/tfidf?tmdb_id=862&top_n=5")
         self.assertEqual(legacy.status_code, 200)
         self.assertEqual(len(legacy.json()), 5)
+
+    def test_new_tmdb_movies_live_scoring(self) -> None:
+        if not main.TMDB_API_KEY:
+            self.skipTest("TMDB_API_KEY not set")
+
+        # 1. Dune: Part Two (2024) — brand new movie NOT in 2017 movies_metadata.csv
+        sim = self.client.get("/api/recommend/similar?tmdb_id=693134&top_n=10")
+        self.assertEqual(sim.status_code, 200)
+        body = sim.json()
+        self.assertEqual(body["seed"]["title"], "Dune: Part Two")
+        self.assertGreater(body["live_candidates_scored"], 0)
+        self.assertEqual(len(body["results"]), 10)
+        self.assertTrue(all(r.get("match_percent") is not None for r in body["results"]))
+
+        # 2. Compare brand-new Oppenheimer (2023) vs Interstellar (2014) -> real similarity %
+        cmp_resp = self.client.get("/api/compare?ids=872585,157336")
+        self.assertEqual(cmp_resp.status_code, 200)
+        pair = cmp_resp.json()["pairs"][0]
+        self.assertIsNotNone(pair["similarity_percent"])
+        self.assertGreater(pair["similarity_percent"], 0)
+
+        # 3. Blend Dune: Part Two (2024) + Interstellar (2014)
+        blend = self.client.post("/api/recommend/blend", json={"tmdb_ids": [693134, 157336], "top_n": 8})
+        self.assertEqual(blend.status_code, 200)
+        b_body = blend.json()
+        self.assertEqual(len(b_body["seeds"]), 2)
+        self.assertGreater(b_body["live_candidates_scored"], 0)
+        self.assertTrue(all(r.get("match_percent") is not None for r in b_body["results"]))
+
+        # 4. Mood search includes live TMDB releases
+        mood = self.client.get("/api/recommend/mood?query=mind+bending+space+time+travel&top_n=10")
+        self.assertEqual(mood.status_code, 200)
+        self.assertGreater(mood.json()["live_candidates_scored"], 0)
+
+        # 5. Browse 2023+ returns live TMDB movies
+        browse = self.client.get("/api/browse?preset=popular&year_min=2023&limit=8")
+        self.assertEqual(browse.status_code, 200)
+        self.assertEqual(browse.json()["source"], "tmdb_live")
+        self.assertTrue(all((m.get("year") or 0) >= 2023 for m in browse.json()["results"]))
+
+        # 6. Search surfaces new releases first
+        search = self.client.get("/api/search?query=Dune+Part+Two&limit=5")
+        self.assertEqual(search.status_code, 200)
+        self.assertEqual(search.json()["results"][0]["tmdb_id"], 693134)
 
     def test_static_frontend_served(self) -> None:
         index = self.client.get("/")

@@ -207,6 +207,7 @@ class MovieEngine:
             "collection_id": cid or None,
             "collection_name": self.collections.get(cid) if cid else None,
             "overview": m["o"] or None,
+            "source_type": "catalog",
         }
 
     def format_details(self, idx: int) -> dict[str, Any]:
@@ -369,6 +370,269 @@ class MovieEngine:
         studios = [s.title() for _, s in studio_contribs[:2]]
         return out, studios
 
+    def vectorize_movie_metadata(
+        self,
+        *,
+        title: str = "",
+        overview: str = "",
+        tagline: str = "",
+        genres: Optional[list[str]] = None,
+        collection_name: str = "",
+        studios: Optional[list[str]] = None,
+        keywords: Optional[list[str]] = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Vectorize any movie (including brand-new TMDB releases) into the exact TF-IDF space."""
+        self.ensure_loaded()
+
+        # 1. Plot text block (weight 0.88, matching build_artifacts.py)
+        col_clean = re.sub(r"\s*collection\s*$", "", collection_name or "", flags=re.IGNORECASE).strip()
+        kw_text = " ".join(k for k in (keywords or []) if k)
+        plot_parts = [p for p in (title, col_clean, tagline, overview, kw_text) if p]
+        plot_counts: Counter[int] = Counter()
+        for part in plot_parts:
+            cleaned = " ".join(CLEAN_RE.findall(part.lower()))
+            toks = [tok for tok in TOKEN_RE.findall(cleaned) if tok not in self.stop_words]
+            for tok in toks:
+                tid = self.vocab.get(tok)
+                if tid is not None:
+                    plot_counts[tid] += 1
+            for i in range(len(toks) - 1):
+                tid = self.vocab.get(f"{toks[i]} {toks[i + 1]}")
+                if tid is not None:
+                    plot_counts[tid] += 1
+
+        plot_vec: dict[int, float] = {
+            tid: (1.0 + math.log(tf)) * float(self.idf[tid])
+            for tid, tf in plot_counts.items()
+        }
+        plot_norm = math.sqrt(sum(v * v for v in plot_vec.values()))
+        combined: dict[int, float] = {}
+        if plot_norm > 0:
+            scale = 0.88 / plot_norm
+            for tid, v in plot_vec.items():
+                combined[tid] = combined.get(tid, 0.0) + v * scale
+
+        # 2. Genre block (weight 0.36)
+        genre_vec: dict[int, float] = {}
+        for g in genres or []:
+            gtok = f"genre_{re.sub(r'[^a-z0-9]', '', str(g).lower())}"
+            tid = self.vocab.get(gtok)
+            if tid is not None:
+                genre_vec[tid] = float(self.idf[tid])
+        g_norm = math.sqrt(sum(v * v for v in genre_vec.values()))
+        if g_norm > 0:
+            scale = 0.36 / g_norm
+            for tid, v in genre_vec.items():
+                combined[tid] = combined.get(tid, 0.0) + v * scale
+
+        # 3. Franchise + Studio metadata block (weight 0.30)
+        meta_vec: dict[int, float] = {}
+        for s in (studios or [])[:3]:
+            stok = re.sub(r"[^a-z0-9]", "", str(s).lower())
+            if len(stok) >= 3:
+                tid = self.vocab.get(f"studio_{stok}")
+                if tid is not None:
+                    meta_vec[tid] = float(self.idf[tid])
+        m_norm = math.sqrt(sum(v * v for v in meta_vec.values()))
+        if m_norm > 0:
+            scale = 0.30 / m_norm
+            for tid, v in meta_vec.items():
+                combined[tid] = combined.get(tid, 0.0) + v * scale
+
+        if not combined:
+            return np.empty(0, dtype=np.uint16), np.empty(0, dtype=np.float32)
+
+        items = sorted(combined.items())
+        q_terms = np.array([t for t, _ in items], dtype=np.uint16)
+        q_weights = np.array([w for _, w in items], dtype=np.float32)
+        norm = float(np.linalg.norm(q_weights))
+        if norm > 0:
+            q_weights /= norm
+        return q_terms, q_weights
+
+    def _shared_signals_from_sparse(
+        self,
+        q_map: dict[int, float],
+        c_terms: np.ndarray,
+        c_weights: np.ndarray,
+        limit: int = 4,
+    ) -> tuple[float, list[str], list[str]]:
+        dot = 0.0
+        kw_contribs: list[tuple[float, str]] = []
+        studio_contribs: list[tuple[float, str]] = []
+        for t, w in zip(c_terms, c_weights):
+            ti = int(t)
+            qw = q_map.get(ti)
+            if qw is None:
+                continue
+            fw = float(w)
+            dot += fw * qw
+            term = self.terms[ti]
+            if term.startswith("genre_") or term.startswith("col_"):
+                continue
+            if term.startswith("studio_"):
+                studio_contribs.append((fw * qw, term[7:]))
+                continue
+            kw_contribs.append((fw * qw, term))
+        kw_contribs.sort(key=lambda x: -x[0])
+        studio_contribs.sort(key=lambda x: -x[0])
+        out: list[str] = []
+        seen: set[str] = set()
+        for _, term in kw_contribs:
+            if term in seen:
+                continue
+            if any(term in prev for prev in seen if " " in prev):
+                continue
+            seen.add(term)
+            out.append(_humanize_term(term))
+            if len(out) >= limit:
+                break
+        studios = [s.title() for _, s in studio_contribs[:2]]
+        return dot, out, studios
+
+    def score_sparse_pair(
+        self,
+        terms_a: np.ndarray,
+        weights_a: np.ndarray,
+        terms_b: np.ndarray,
+        weights_b: np.ndarray,
+        limit: int = 6,
+    ) -> tuple[float, list[str], list[str]]:
+        map_a = {int(t): float(w) for t, w in zip(terms_a, weights_a)}
+        return self._shared_signals_from_sparse(map_a, terms_b, weights_b, limit=limit)
+
+    def get_weighted_rating_norm(self, vote_average: float, vote_count: int) -> float:
+        """Compute the same normalized Bayesian weighted rating for live TMDB movies."""
+        c = float(self.stats.get("avg_rating", 6.0))
+        m = float(self.stats.get("bayesian_m", 178.0))
+        v = max(0.0, float(vote_count or 0))
+        r = max(0.0, min(10.0, float(vote_average or 0.0)))
+        wr = (v / (v + m)) * r + (m / (v + m)) * c
+        # Dataset normalized range roughly [2.5, 8.5]
+        return float(max(0.0, min(1.0, (wr - 2.5) / 6.0)))
+
+    def score_live_candidate(
+        self,
+        q_map: dict[int, float],
+        seed_genres: set[str],
+        seed_collection_id: int,
+        candidate: dict[str, Any],
+        quality_weight: float = 0.20,
+        same_franchise_boost: float = 0.20,
+        tmdb_prior: float = 0.0,
+    ) -> dict[str, Any]:
+        """Score a live TMDB movie candidate against ANY seed TF-IDF vector with full explainability."""
+        c_genres = [str(g) for g in (candidate.get("genres") or []) if g]
+        c_terms, c_weights = self.vectorize_movie_metadata(
+            title=candidate.get("title") or "",
+            overview=candidate.get("overview") or "",
+            tagline=candidate.get("tagline") or "",
+            genres=c_genres,
+            collection_name=candidate.get("collection_name") or "",
+            studios=candidate.get("studios") or [],
+            keywords=candidate.get("keywords") or [],
+        )
+        cos_val, shared_kw, shared_studios = self._shared_signals_from_sparse(
+            q_map, c_terms, c_weights, limit=4
+        )
+        # Blend in a gentle TMDB recommendation-graph prior when candidate comes from TMDB /recommendations
+        # so brand-new releases with terse overviews still rank accurately without fabricating 100% scores.
+        shared_g = [g for g in c_genres if g in seed_genres] if seed_genres else []
+        genre_overlap = (len(shared_g) / max(len(seed_genres | set(c_genres)), 1)) if seed_genres and c_genres else 0.0
+        effective_cos = min(0.95, cos_val + tmdb_prior + (0.04 * genre_overlap if tmdb_prior > 0 else 0.0))
+
+        cid = int(candidate.get("collection_id") or 0)
+        same_col = bool(seed_collection_id and cid and cid == seed_collection_id)
+        wr_norm = self.get_weighted_rating_norm(
+            float(candidate.get("vote_average") or 0.0),
+            int(candidate.get("vote_count") or 0),
+        )
+        qw = max(0.0, min(0.6, float(quality_weight)))
+        hybrid = (1.0 - qw) * effective_cos + qw * wr_norm + (same_franchise_boost if same_col else 0.0)
+        match_pct = min(99, max(5, int(round((effective_cos * 100) + (18 if same_col else 0)))))
+
+        out = dict(candidate)
+        out.update({
+            "score": round(float(effective_cos), 4),
+            "raw_cosine": round(float(cos_val), 4),
+            "hybrid_score": round(float(hybrid), 4),
+            "match_percent": match_pct,
+            "same_franchise": same_col,
+            "shared_genres": shared_g,
+            "shared_keywords": shared_kw,
+            "shared_studios": shared_studios,
+            "source_type": "tmdb_live",
+        })
+        return out
+
+    def recommend_from_vector(
+        self,
+        q_terms: np.ndarray,
+        q_weights: np.ndarray,
+        top_n: int = 12,
+        quality_weight: float = 0.20,
+        same_franchise_boost: float = 0.0,
+        seed_collection_id: int = 0,
+        seed_genres: Optional[set[str]] = None,
+        exclude_ids: Optional[set[int]] = None,
+        genres: Optional[list[str]] = None,
+        min_rating: float = 0.0,
+        year_min: Optional[int] = None,
+        year_max: Optional[int] = None,
+        language: Optional[str] = None,
+        max_runtime: Optional[int] = None,
+        min_votes: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Public helper to rank all 45k local movies against any arbitrary TF-IDF vector (including live TMDB movies)."""
+        self.ensure_loaded()
+        ex_indices: set[int] = set()
+        for eid in exclude_ids or set():
+            idx = self.tmdb_to_idx.get(int(eid))
+            if idx is not None:
+                ex_indices.add(idx)
+        seed_gids = {
+            gid for g in (seed_genres or set())
+            for gid in [self.genre_to_id.get(g)]
+            if gid is not None
+        }
+        return self._rank_from_vector(
+            q_terms=q_terms,
+            q_weights=q_weights,
+            top_n=top_n,
+            quality_weight=quality_weight,
+            same_franchise_boost=same_franchise_boost,
+            seed_collection_id=seed_collection_id,
+            seed_genres=seed_gids,
+            exclude_indices=ex_indices,
+            genres=genres,
+            min_rating=min_rating,
+            year_min=year_min,
+            year_max=year_max,
+            language=language,
+            max_runtime=max_runtime,
+            min_votes=min_votes,
+        )
+
+    def blend_vectors(
+        self,
+        vectors: list[tuple[np.ndarray, np.ndarray]],
+        max_terms: int = 140,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        acc: dict[int, float] = {}
+        for q_t, q_w in vectors:
+            for t, w in zip(q_t, q_w):
+                ti = int(t)
+                acc[ti] = acc.get(ti, 0.0) + float(w)
+        if not acc:
+            return np.empty(0, dtype=np.uint16), np.empty(0, dtype=np.float32)
+        top_items = sorted(acc.items(), key=lambda x: -x[1])[:max_terms]
+        q_terms = np.array([t for t, _ in top_items], dtype=np.uint16)
+        q_weights = np.array([w for _, w in top_items], dtype=np.float32)
+        norm = float(np.linalg.norm(q_weights))
+        if norm > 0:
+            q_weights /= norm
+        return q_terms, q_weights
+
     def vectorize_text(self, query: str) -> tuple[np.ndarray, np.ndarray, list[str]]:
         """Vectorize free-form text matching sklearn's TfidfVectorizer(ngram=(1,2), sublinear_tf=True)."""
         self.ensure_loaded()
@@ -494,6 +758,7 @@ class MovieEngine:
                 "shared_genres": shared_g,
                 "shared_keywords": shared_kw,
                 "shared_studios": shared_studios,
+                "source_type": "catalog",
             })
             results.append(card)
         return results

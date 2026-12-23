@@ -696,6 +696,21 @@ a:hover {
   color: #071913;
 }
 
+.badge-live {
+  background: rgba(14, 165, 233, 0.9);
+  color: #04131c;
+}
+
+.source-banner {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(245, 197, 24, 0.35);
+  background: rgba(245, 197, 24, 0.08);
+  color: #fde68a;
+  font-size: 0.84rem;
+}
+
 .card-quick {
   position: absolute;
   bottom: 8px;
