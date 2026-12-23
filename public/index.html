@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MovieFlix — Hybrid AI Movie Recommender</title>
+    <title>MovieFlix — Discover Movies You’ll Love</title>
     <meta
       name="description"
-      content="Discover your next favorite film with MovieFlix: a fast hybrid TF-IDF & Bayesian quality recommendation engine across 45,000+ movies with mood search, movie blending, trailers, and watchlist personalization."
+      content="Discover your next favorite movie on MovieFlix — browse new releases, search by mood, blend movies you love, watch trailers, and build your watchlist."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
@@ -35,7 +35,7 @@
           <button class="nav-tab" data-tab="watchlist" type="button">
             My List <span class="tab-badge" id="listBadge" hidden>0</span>
           </button>
-          <button class="nav-tab" data-tab="insights" type="button">Insights</button>
+          <button class="nav-tab" data-tab="insights" type="button">Explore Stats</button>
         </nav>
 
         <div class="topbar-actions">
@@ -47,7 +47,7 @@
             <input
               id="globalSearch"
               type="search"
-              placeholder="Search 45k+ movies…  ( / )"
+              placeholder="Search movies…"
               autocomplete="off"
               aria-label="Search movies"
             />
@@ -80,7 +80,7 @@
           <div class="shelf-head">
             <div>
               <h2 class="section-title">Because You Liked</h2>
-              <p class="section-sub" id="forYouSubtitle">Personalized centroid match across 45k+ movies</p>
+              <p class="section-sub" id="forYouSubtitle">Picked based on movies you’ve liked</p>
             </div>
             <button id="forYouRefreshBtn" class="ghost-btn" type="button">Shuffle View</button>
           </div>
@@ -160,7 +160,7 @@
             <label for="filterSort">Sort By</label>
             <select id="filterSort">
               <option value="">Category Default</option>
-              <option value="weighted">Bayesian Top Rated</option>
+              <option value="weighted">Highest Rated</option>
               <option value="popularity">Popularity</option>
               <option value="rating">Raw Rating</option>
               <option value="votes">Most Voted</option>
@@ -189,16 +189,16 @@
       <!-- ==================== MOOD SEARCH VIEW ==================== -->
       <section id="view-mood" class="view" hidden>
         <div class="panel-hero">
-          <span class="kicker">Semantic TF-IDF Plot Search</span>
-          <h1>Describe the movie you’re in the mood for</h1>
+          <span class="kicker">Find By Mood</span>
+          <h1>What are you in the mood to watch?</h1>
           <p>
-            Search 45,000+ plots, themes, and taglines using natural language — runs live on our pure-NumPy vector index in milliseconds.
+            Describe a vibe, story, or feeling — and we’ll find movies that match it.
           </p>
           <form id="moodForm" class="mood-form">
             <input
               id="moodInput"
               type="text"
-              placeholder='e.g. "mind bending time travel space thriller" or "cozy heist with clever twists"'
+              placeholder='e.g. "time travel adventure in space" or "smart heist with twists"'
               required
               minlength="2"
             />
@@ -209,9 +209,9 @@
 
           <div class="inline-controls">
             <label class="slider-label" for="moodQuality">
-              <span>Closest Plot Match</span>
+              <span>Closer Vibe</span>
               <input id="moodQuality" type="range" min="0" max="0.5" step="0.05" value="0.24" />
-              <span>Top Rated Bias</span>
+              <span>Critics’ Picks</span>
               <strong id="moodQualityVal">24%</strong>
             </label>
             <label class="mini-select">
@@ -233,17 +233,17 @@
       <!-- ==================== MOVIE MIXER VIEW ==================== -->
       <section id="view-mixer" class="view" hidden>
         <div class="panel-hero">
-          <span class="kicker">Vector Centroid Blending</span>
-          <h1>Blend 2 to 4 movies into a new recommendation</h1>
+          <span class="kicker">Movie Mixer</span>
+          <h1>Blend 2 to 4 movies into something new</h1>
           <p>
-            We average the normalized TF-IDF vectors of your picks to discover films sitting right at the intersection of their themes, genres, and tone.
+            Pick a few favorites and we’ll find movies that capture the best of both worlds.
           </p>
 
           <div class="mixer-search-wrap">
             <input
               id="mixerSearch"
               type="search"
-              placeholder="Add a movie to blend (e.g. Inception, Interstellar, Arrival)…"
+              placeholder="Add a movie (e.g. Dune: Part Two, Interstellar, Arrival)…"
               autocomplete="off"
             />
             <div id="mixerDropdown" class="search-dropdown" hidden></div>
@@ -261,9 +261,9 @@
 
           <div class="inline-controls">
             <label class="slider-label" for="mixerQuality">
-              <span>Pure Intersection</span>
+              <span>Closer Blend</span>
               <input id="mixerQuality" type="range" min="0" max="0.5" step="0.05" value="0.18" />
-              <span>Quality Boost</span>
+              <span>Top Rated</span>
               <strong id="mixerQualityVal">18%</strong>
             </label>
             <button id="runMixBtn" class="accent-btn" type="button">Blend Movies</button>
@@ -280,12 +280,12 @@
         <div class="shelf-head">
           <div>
             <h1 class="section-title lg">My Movie Library</h1>
-            <p class="section-sub">Saved privately in your browser. Liking movies powers your personalized “Because You Liked” shelf.</p>
+            <p class="section-sub">Your saved watchlist and favorites — used to personalize your home screen.</p>
           </div>
           <div class="row-actions">
-            <button id="exportListBtn" class="pill-btn" type="button">Export JSON</button>
+            <button id="exportListBtn" class="pill-btn" type="button">Save Backup</button>
             <label class="pill-btn file-btn">
-              Import JSON
+              Restore List
               <input id="importListInput" type="file" accept="application/json" hidden />
             </label>
           </div>
@@ -308,8 +308,8 @@
       <section id="view-insights" class="view" hidden>
         <div class="shelf-head">
           <div>
-            <h1 class="section-title lg">Engine &amp; Dataset Insights</h1>
-            <p class="section-sub">Live telemetry from the pure-NumPy hybrid TF-IDF recommendation engine.</p>
+            <h1 class="section-title lg">Cinema at a Glance</h1>
+            <p class="section-sub">A look across genres, decades, languages, and classic film series.</p>
           </div>
         </div>
 
@@ -370,8 +370,8 @@
     <!-- FOOTER -->
     <footer class="footer">
       <div class="container footer-inner">
-        <span>MovieFlix v4.0 · Hybrid TF-IDF + Bayesian Quality Engine</span>
-        <span>Metadata &amp; imagery powered by <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a></span>
+        <span>MovieFlix · Find your next favorite film.</span>
+        <span>Film data &amp; posters by <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a></span>
       </div>
     </footer>
 

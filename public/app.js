@@ -12,11 +12,11 @@ const CATEGORY_LABELS = {
   trending: "Trending Today",
   popular: "Popular Right Now",
   top_rated: "Top Rated",
-  now_playing: "Now Playing",
-  upcoming: "Upcoming Releases",
-  hidden_gems: "Hidden Gems (High Rating, Fewer Votes)",
-  classics: "Timeless Classics (Pre-1996)",
-  blockbusters: "All-Time Box Office Blockbusters",
+  now_playing: "In Theaters Now",
+  upcoming: "Coming Soon",
+  hidden_gems: "Hidden Gems",
+  classics: "Timeless Classics",
+  blockbusters: "Biggest Box Office Hits",
 };
 
 const state = {
@@ -290,13 +290,13 @@ function createMovieCard(movie) {
 
   const posterContent = createPosterImg(movie.poster_url, id, movie.title, { size: "w342" });
 
-  const isNew = movie.source_type === "tmdb_live" || (movie.year && Number(movie.year) >= 2018);
+  const isNew = Boolean(movie.year && Number(movie.year) >= 2025);
   const leftBadge = movie.same_franchise
-    ? el("span", { class: "badge-franchise" }, "Franchise")
+    ? el("span", { class: "badge-franchise" }, "Same Series")
     : movie.match_percent
       ? el("span", { class: "badge-match" }, `${movie.match_percent}% match`)
       : isNew
-        ? el("span", { class: "badge-live" }, "Live")
+        ? el("span", { class: "badge-live" }, "New")
         : null;
 
   const rightBadge = rating ? el("span", { class: "badge-dark" }, `★ ${rating}`) : null;
@@ -385,11 +385,7 @@ function createMovieCard(movie) {
       "div",
       { class: "card-body" },
       el("h3", { class: "card-title" }, movie.title),
-      el(
-        "div",
-        { class: "card-meta" },
-        [year, isNew && movie.match_percent ? "TMDB Live" : "", genresText].filter(Boolean).join(" · ") || "Movie"
-      ),
+      el("div", { class: "card-meta" }, [year, genresText].filter(Boolean).join(" · ") || "Movie"),
       whyPills.length ? el("div", { class: "card-why" }, whyPills) : null
     )
   );
@@ -439,11 +435,11 @@ function renderHero(movie) {
         year ? el("span", {}, year) : null,
         genres ? el("span", {}, genres) : null
       ),
-      el("p", { class: "hero-desc" }, movie.overview || "Explore similar picks powered by our hybrid recommendation engine."),
+      el("p", { class: "hero-desc" }, movie.overview || "Find your next favorite movie tailored to your taste."),
       el(
         "div",
         { class: "hero-actions" },
-        el("button", { class: "accent-btn", type: "button", onclick: () => openMovieDetails(movie.tmdb_id) }, "View Details & Similar"),
+        el("button", { class: "accent-btn", type: "button", onclick: () => openMovieDetails(movie.tmdb_id) }, "Explore Movie"),
         el(
           "button",
           {
@@ -473,7 +469,7 @@ async function refreshForYouShelf() {
   const seeds = state.liked.slice(0, 10);
   const subtitle = document.getElementById("forYouSubtitle");
   const names = seeds.slice(0, 3).map((m) => m.title).join(", ");
-  subtitle.textContent = `Taste centroid from ${names}${seeds.length > 3 ? ` + ${seeds.length - 3} more` : ""}`;
+  subtitle.textContent = `Inspired by ${names}${seeds.length > 3 ? ` + ${seeds.length - 3} more` : ""}`;
   section.hidden = false;
 
   const grid = document.getElementById("forYouGrid");
@@ -551,16 +547,13 @@ async function loadDiscoverFeed({ append = false, updateHero = false } = {}) {
       state.browseItems = append ? [...state.browseItems, ...data.results] : data.results;
       state.browseOffset = state.browseItems.length;
       renderGrid(grid, state.browseItems);
-      metaEl.textContent =
-        data.source === "tmdb_live"
-          ? `${data.total.toLocaleString()} live TMDB movies matching your filters`
-          : `${data.total.toLocaleString()} matching movies in catalog`;
+      metaEl.textContent = `${data.total.toLocaleString()} movies found`;
       loadMoreBtn.hidden = state.browseOffset >= data.total;
       if (updateHero && state.browseItems.length) renderHero(state.browseItems[0]);
     } else {
       const items = await apiFetch(`/api/home?category=${encodeURIComponent(state.category)}&limit=24`);
       renderGrid(grid, items);
-      metaEl.textContent = `Showing ${items.length} curated picks`;
+      metaEl.textContent = `${items.length} curated picks`;
       loadMoreBtn.hidden = true;
       if (updateHero && items.length) renderHero(items[0]);
     }
@@ -635,12 +628,12 @@ async function runFullSearch(query) {
   sec.hidden = false;
   document.getElementById("searchResultsTitle").textContent = `Results for “${q}”`;
   const meta = document.getElementById("searchResultsMeta");
-  meta.textContent = "Searching 45k+ movies…";
+  meta.textContent = "Searching…";
   const grid = document.getElementById("searchResultsGrid");
   renderSkeletons(grid, 6);
   try {
     const data = await apiFetch(`/api/search?query=${encodeURIComponent(q)}&limit=24`);
-    meta.textContent = `${data.count} matches found in ${data.latency_ms} ms`;
+    meta.textContent = `${data.count} movies found`;
     renderGrid(grid, data.results);
   } catch (err) {
     meta.textContent = err.message;
@@ -666,16 +659,10 @@ async function runMoodSearch(query) {
       min_rating: minRating,
     });
     const data = await apiFetch(`/api/recommend/mood?${params.toString()}`);
-    meta.append(
-      el(
-        "span",
-        {},
-        `${data.results.length} matches (${data.live_candidates_scored ? `${data.live_candidates_scored} live TMDB + ` : ""}45k catalog) in ${data.latency_ms} ms`
-      )
-    );
+    meta.append(el("span", {}, `${data.results.length} movies matching your mood`));
     if (data.matched_terms.length) {
-      meta.append(el("span", {}, " · Matched terms: "));
-      for (const term of data.matched_terms.slice(0, 10)) {
+      meta.append(el("span", {}, " · Themes: "));
+      for (const term of data.matched_terms.slice(0, 8)) {
         meta.append(el("span", { class: "why-pill" }, term));
       }
     }
@@ -782,7 +769,7 @@ async function runBlend() {
         quality_weight: qw,
       }),
     });
-    meta.textContent = `Blended ${data.seeds.map((s) => s.title).join(" + ")} · ${data.results.length} matches (${data.live_candidates_scored ? `${data.live_candidates_scored} live TMDB + ` : ""}45k catalog) in ${data.latency_ms} ms`;
+    meta.textContent = `Movies that feel like ${data.seeds.map((s) => s.title).join(" + ")}`;
     renderGrid(grid, data.results);
   } catch (err) {
     meta.textContent = err.message;
@@ -834,12 +821,12 @@ async function loadInsights() {
     const kpis = document.getElementById("statsKpis");
     clear(kpis);
     const items = [
-      [Number(s.total_movies).toLocaleString(), "Movies Indexed"],
-      [Number(s.tfidf_terms).toLocaleString(), "TF-IDF Terms"],
-      [`${s.matrix_sparsity}%`, "Matrix Sparsity"],
-      [Number(s.total_franchises).toLocaleString(), "Franchises"],
-      [`${s.engine_load_ms} ms`, "Engine Load Time"],
-      [s.tmdb_configured ? "Live" : "Local", "TMDB Enrichment"],
+      [Number(s.total_movies).toLocaleString(), "Classic Movies"],
+      [String((s.genre_counts || []).length), "Genres"],
+      [String((s.decade_counts || []).length), "Decades Covered"],
+      [Number(s.total_franchises).toLocaleString(), "Film Series"],
+      [`${s.year_min}–${s.year_max}`, "Years of Cinema"],
+      [`★ ${s.avg_rating}`, "Average Rating"],
     ];
     for (const [val, label] of items) {
       kpis.appendChild(
@@ -916,14 +903,12 @@ async function loadDetailRecs(tmdbId, title, container, metaEl) {
       quality_weight: String(state.detailQuality),
     });
     const data = await apiFetch(`/api/recommend/similar?${params.toString()}`);
-    if (data.source === "hybrid_live") {
-      metaEl.textContent = `Live TMDB (${data.live_candidates_scored} new movies scored) + 45k catalog (${data.latency_ms} ms)`;
+    if (data.source === "hybrid_live" || data.source === "tmdb_live") {
+      metaEl.textContent = "Including new releases & timeless favorites";
     } else if (data.source === "hybrid_tfidf") {
-      metaEl.textContent = `Hybrid TF-IDF + Bayesian quality (${data.latency_ms} ms)`;
-    } else if (data.source === "tmdb_live") {
-      metaEl.textContent = `Live TMDB match analysis (${data.live_candidates_scored || data.results.length} scored, ${data.latency_ms} ms)`;
+      metaEl.textContent = "Picked for similar story, tone & style";
     } else {
-      metaEl.textContent = "No recommendations available for this title yet.";
+      metaEl.textContent = "No similar movies found yet.";
     }
     renderGrid(container, data.results);
   } catch (err) {
@@ -969,9 +954,6 @@ async function openMovieDetails(tmdbId) {
       ...genres.map((g) => el("span", { class: "stat-pill" }, g)),
       d.budget ? el("span", { class: "stat-pill" }, `Budget ${formatMoney(d.budget)}`) : null,
       d.revenue ? el("span", { class: "stat-pill" }, `Box Office ${formatMoney(d.revenue)}`) : null,
-      d.roi_percent !== null && d.roi_percent !== undefined
-        ? el("span", { class: "stat-pill is-green" }, `ROI ${d.roi_percent > 0 ? "+" : ""}${d.roi_percent}%`)
-        : null,
     ];
 
     const likeBtn = el(
@@ -1196,14 +1178,12 @@ async function openMovieDetails(tmdbId) {
         clear(recsGrid);
         return;
       }
-      if (data.source === "hybrid_live") {
-        recsMeta.textContent = `Live TMDB (${data.live_candidates_scored} new movies scored) + 45k catalog (${data.latency_ms} ms)`;
+      if (data.source === "hybrid_live" || data.source === "tmdb_live") {
+        recsMeta.textContent = "Including new releases & timeless favorites";
       } else if (data.source === "hybrid_tfidf") {
-        recsMeta.textContent = `Hybrid TF-IDF + Bayesian quality (${data.latency_ms} ms)`;
-      } else if (data.source === "tmdb_live") {
-        recsMeta.textContent = `Live TMDB match analysis (${data.live_candidates_scored || data.results.length} scored, ${data.latency_ms} ms)`;
+        recsMeta.textContent = "Picked for similar story, tone & style";
       } else {
-        recsMeta.textContent = "No recommendations available for this title yet.";
+        recsMeta.textContent = "No similar movies found yet.";
       }
       renderGrid(recsGrid, data.results);
     });
@@ -1223,7 +1203,7 @@ async function openCompareModal() {
   }
   const body = document.getElementById("compareBody");
   clear(body);
-  body.appendChild(el("p", { class: "muted" }, "Comparing movies & computing pairwise TF-IDF similarity…"));
+  body.appendChild(el("p", { class: "muted" }, "Comparing movies…"));
   openModal("compareModal");
 
   try {
@@ -1244,11 +1224,11 @@ async function openCompareModal() {
           el(
             "div",
             { style: "font-size:1.35rem;font-weight:900;color:var(--accent);margin:6px 0" },
-            pair.similarity_percent !== null ? `${pair.similarity_percent}% content similarity` : "N/A (not in local index)"
+            pair.similarity_percent !== null ? `${pair.similarity_percent}% similar` : "Comparison unavailable"
           ),
           pair.shared_keywords.length
             ? el("div", { class: "card-why" }, pair.shared_keywords.map((k) => el("span", { class: "why-pill" }, k)))
-            : el("div", { class: "muted", style: "font-size:0.78rem" }, "Few direct keyword overlaps")
+            : el("div", { class: "muted", style: "font-size:0.78rem" }, "Different vibes & themes")
         )
       );
     }
@@ -1262,7 +1242,6 @@ async function openCompareModal() {
       ["Director", (m) => (m.directors || []).join(", ") || "—"],
       ["Budget", (m) => formatMoney(m.budget)],
       ["Box Office", (m) => formatMoney(m.revenue)],
-      ["ROI", (m) => (m.roi_percent !== null && m.roi_percent !== undefined ? `${m.roi_percent > 0 ? "+" : ""}${m.roi_percent}%` : "—")],
       ["Language", (m) => langLabel(m.original_language) || "—"],
     ];
 
@@ -1320,7 +1299,7 @@ async function loadMeta() {
         el(
           "div",
           { class: "source-banner" },
-          "Live TMDB API key is not configured on this server — currently showing the 45k historical dataset only. Add TMDB_API_KEY in Vercel Environment Variables to include brand-new releases, trailers, cast, and live match scoring."
+          "Showing classic catalog titles only."
         ),
         heroSlot.nextSibling
       );
