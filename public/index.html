@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MovieFlix — Hybrid AI Movie Recommender</title>
+    <meta
+      name="description"
+      content="Discover your next favorite film with MovieFlix: a fast hybrid TF-IDF & Bayesian quality recommendation engine across 45,000+ movies with mood search, movie blending, trailers, and watchlist personalization."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <!-- TOP NAVBAR -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-inner">
+        <a href="#discover" class="brand" id="brandHome" aria-label="MovieFlix Home">
+          <span class="brand-mark">M</span>
+          <span class="brand-word">MOVIE<span>FLIX</span></span>
+        </a>
+
+        <nav class="nav-tabs" aria-label="Primary navigation">
+          <button class="nav-tab is-active" data-tab="discover" type="button">Discover</button>
+          <button class="nav-tab" data-tab="mood" type="button">Mood Search</button>
+          <button class="nav-tab" data-tab="mixer" type="button">Movie Mixer</button>
+          <button class="nav-tab" data-tab="watchlist" type="button">
+            My List <span class="tab-badge" id="listBadge" hidden>0</span>
+          </button>
+          <button class="nav-tab" data-tab="insights" type="button">Insights</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <div class="search-wrap" id="searchWrap">
+            <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <input
+              id="globalSearch"
+              type="search"
+              placeholder="Search 45k+ movies…  ( / )"
+              autocomplete="off"
+              aria-label="Search movies"
+            />
+            <button id="clearSearchBtn" class="icon-clear" type="button" aria-label="Clear search" hidden>×</button>
+            <div id="searchDropdown" class="search-dropdown" role="listbox" hidden></div>
+          </div>
+
+          <button id="compareBtn" class="pill-btn" type="button" hidden title="Compare selected movies">
+            Compare <span id="compareCount">0</span>
+          </button>
+
+          <button id="surpriseBtn" class="accent-btn" type="button" title="Pick a random acclaimed gem">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+            </svg>
+            <span>Surprise Me</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN CONTENT -->
+    <main class="container">
+      <!-- ==================== DISCOVER VIEW ==================== -->
+      <section id="view-discover" class="view is-active">
+        <div id="heroSlot" class="hero-skeleton" aria-live="polite"></div>
+
+        <!-- Personalized shelf (shown when user has liked movies) -->
+        <section id="forYouSection" class="shelf" hidden>
+          <div class="shelf-head">
+            <div>
+              <h2 class="section-title">Because You Liked</h2>
+              <p class="section-sub" id="forYouSubtitle">Personalized centroid match across 45k+ movies</p>
+            </div>
+            <button id="forYouRefreshBtn" class="ghost-btn" type="button">Shuffle View</button>
+          </div>
+          <div id="forYouGrid" class="movie-grid"></div>
+        </section>
+
+        <!-- Search Results banner (shown only while searching) -->
+        <section id="searchResultsSection" class="shelf" hidden>
+          <div class="shelf-head">
+            <div>
+              <h2 class="section-title" id="searchResultsTitle">Search Results</h2>
+              <p class="section-sub" id="searchResultsMeta"></p>
+            </div>
+            <button id="exitSearchBtn" class="ghost-btn" type="button">Clear Search</button>
+          </div>
+          <div id="searchResultsGrid" class="movie-grid"></div>
+        </section>
+
+        <!-- Category chips + Filter toggle -->
+        <div class="controls-bar">
+          <div class="chip-row" id="categoryChips" role="tablist" aria-label="Movie categories">
+            <button class="chip is-active" data-cat="trending" type="button">Trending</button>
+            <button class="chip" data-cat="popular" type="button">Popular</button>
+            <button class="chip" data-cat="top_rated" type="button">Top Rated</button>
+            <button class="chip" data-cat="now_playing" type="button">Now Playing</button>
+            <button class="chip" data-cat="upcoming" type="button">Upcoming</button>
+            <button class="chip" data-cat="hidden_gems" type="button">Hidden Gems</button>
+            <button class="chip" data-cat="classics" type="button">Classics</button>
+            <button class="chip" data-cat="blockbusters" type="button">Blockbusters</button>
+          </div>
+
+          <button id="toggleFiltersBtn" class="pill-btn" type="button" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M7 12h10M10 18h4" />
+            </svg>
+            Filters
+          </button>
+        </div>
+
+        <!-- Advanced Filters Drawer -->
+        <div id="filtersPanel" class="filters-panel" hidden>
+          <div class="filter-group">
+            <label for="filterGenre">Genre</label>
+            <select id="filterGenre"><option value="">All Genres</option></select>
+          </div>
+          <div class="filter-group">
+            <label for="filterLanguage">Language</label>
+            <select id="filterLanguage"><option value="">All Languages</option></select>
+          </div>
+          <div class="filter-group">
+            <label for="filterDecade">Era / Decade</label>
+            <select id="filterDecade">
+              <option value="">Any Era</option>
+              <option value="2010-2026">2010s – Present</option>
+              <option value="2000-2009">2000s</option>
+              <option value="1990-1999">1990s</option>
+              <option value="1980-1989">1980s</option>
+              <option value="1970-1979">1970s</option>
+              <option value="1920-1969">Classic (Pre-1970)</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="filterMinRating">Min Rating: <strong id="filterMinRatingVal">0.0</strong></label>
+            <input id="filterMinRating" type="range" min="0" max="8.5" step="0.5" value="0" />
+          </div>
+          <div class="filter-group">
+            <label for="filterRuntime">Max Runtime</label>
+            <select id="filterRuntime">
+              <option value="">Any Length</option>
+              <option value="95">Under 95 min</option>
+              <option value="120">Under 2 hrs</option>
+              <option value="150">Under 2.5 hrs</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="filterSort">Sort By</label>
+            <select id="filterSort">
+              <option value="">Category Default</option>
+              <option value="weighted">Bayesian Top Rated</option>
+              <option value="popularity">Popularity</option>
+              <option value="rating">Raw Rating</option>
+              <option value="votes">Most Voted</option>
+              <option value="newest">Newest First</option>
+              <option value="revenue">Highest Grossing</option>
+            </select>
+          </div>
+          <div class="filter-actions">
+            <button id="applyFiltersBtn" class="accent-btn" type="button">Apply</button>
+            <button id="resetFiltersBtn" class="ghost-btn" type="button">Reset</button>
+          </div>
+        </div>
+
+        <div class="shelf-head">
+          <div>
+            <h2 class="section-title" id="feedTitle">Trending Today</h2>
+            <p class="section-sub" id="feedMeta"></p>
+          </div>
+        </div>
+        <div id="feedGrid" class="movie-grid"></div>
+        <div class="load-more-wrap">
+          <button id="loadMoreBtn" class="pill-btn" type="button" hidden>Load More Movies</button>
+        </div>
+      </section>
+
+      <!-- ==================== MOOD SEARCH VIEW ==================== -->
+      <section id="view-mood" class="view" hidden>
+        <div class="panel-hero">
+          <span class="kicker">Semantic TF-IDF Plot Search</span>
+          <h1>Describe the movie you’re in the mood for</h1>
+          <p>
+            Search 45,000+ plots, themes, and taglines using natural language — runs live on our pure-NumPy vector index in milliseconds.
+          </p>
+          <form id="moodForm" class="mood-form">
+            <input
+              id="moodInput"
+              type="text"
+              placeholder='e.g. "mind bending time travel space thriller" or "cozy heist with clever twists"'
+              required
+              minlength="2"
+            />
+            <button class="accent-btn" type="submit">Find Movies</button>
+          </form>
+
+          <div class="mood-presets" id="moodPresets"></div>
+
+          <div class="inline-controls">
+            <label class="slider-label" for="moodQuality">
+              <span>Closest Plot Match</span>
+              <input id="moodQuality" type="range" min="0" max="0.5" step="0.05" value="0.24" />
+              <span>Top Rated Bias</span>
+              <strong id="moodQualityVal">24%</strong>
+            </label>
+            <label class="mini-select">
+              Min Rating
+              <select id="moodMinRating">
+                <option value="0">Any</option>
+                <option value="6">6.0+</option>
+                <option value="7">7.0+</option>
+                <option value="7.5">7.5+</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div id="moodMeta" class="matched-terms"></div>
+        <div id="moodGrid" class="movie-grid"></div>
+      </section>
+
+      <!-- ==================== MOVIE MIXER VIEW ==================== -->
+      <section id="view-mixer" class="view" hidden>
+        <div class="panel-hero">
+          <span class="kicker">Vector Centroid Blending</span>
+          <h1>Blend 2 to 4 movies into a new recommendation</h1>
+          <p>
+            We average the normalized TF-IDF vectors of your picks to discover films sitting right at the intersection of their themes, genres, and tone.
+          </p>
+
+          <div class="mixer-search-wrap">
+            <input
+              id="mixerSearch"
+              type="search"
+              placeholder="Add a movie to blend (e.g. Inception, Interstellar, Arrival)…"
+              autocomplete="off"
+            />
+            <div id="mixerDropdown" class="search-dropdown" hidden></div>
+          </div>
+
+          <div id="mixerSeeds" class="seed-chips"></div>
+
+          <div class="quick-pairings">
+            <span class="muted">Try:</span>
+            <button class="chip chip-sm" data-pair="27205,157336" type="button">Inception + Interstellar</button>
+            <button class="chip chip-sm" data-pair="155,949" type="button">The Dark Knight + Heat</button>
+            <button class="chip chip-sm" data-pair="862,12" type="button">Toy Story + Finding Nemo</button>
+            <button class="chip chip-sm" data-pair="129,128" type="button">Spirited Away + Princess Mononoke</button>
+          </div>
+
+          <div class="inline-controls">
+            <label class="slider-label" for="mixerQuality">
+              <span>Pure Intersection</span>
+              <input id="mixerQuality" type="range" min="0" max="0.5" step="0.05" value="0.18" />
+              <span>Quality Boost</span>
+              <strong id="mixerQualityVal">18%</strong>
+            </label>
+            <button id="runMixBtn" class="accent-btn" type="button">Blend Movies</button>
+            <button id="clearMixBtn" class="ghost-btn" type="button">Clear</button>
+          </div>
+        </div>
+
+        <div id="mixerMeta" class="section-sub"></div>
+        <div id="mixerGrid" class="movie-grid"></div>
+      </section>
+
+      <!-- ==================== WATCHLIST / MY LIST VIEW ==================== -->
+      <section id="view-watchlist" class="view" hidden>
+        <div class="shelf-head">
+          <div>
+            <h1 class="section-title lg">My Movie Library</h1>
+            <p class="section-sub">Saved privately in your browser. Liking movies powers your personalized “Because You Liked” shelf.</p>
+          </div>
+          <div class="row-actions">
+            <button id="exportListBtn" class="pill-btn" type="button">Export JSON</button>
+            <label class="pill-btn file-btn">
+              Import JSON
+              <input id="importListInput" type="file" accept="application/json" hidden />
+            </label>
+          </div>
+        </div>
+
+        <div class="chip-row" id="listSubTabs">
+          <button class="chip is-active" data-list-tab="watchlist" type="button">Watchlist (<span id="wlCount">0</span>)</button>
+          <button class="chip" data-list-tab="liked" type="button">Liked Movies (<span id="lkCount">0</span>)</button>
+        </div>
+
+        <div id="watchlistGrid" class="movie-grid"></div>
+        <div id="watchlistEmpty" class="empty-state" hidden>
+          <h3>Your list is empty</h3>
+          <p>Browse Discover or search for movies to add them to your watchlist or like them for personalized recommendations.</p>
+          <button class="accent-btn" data-go-tab="discover" type="button">Explore Movies</button>
+        </div>
+      </section>
+
+      <!-- ==================== INSIGHTS VIEW ==================== -->
+      <section id="view-insights" class="view" hidden>
+        <div class="shelf-head">
+          <div>
+            <h1 class="section-title lg">Engine &amp; Dataset Insights</h1>
+            <p class="section-sub">Live telemetry from the pure-NumPy hybrid TF-IDF recommendation engine.</p>
+          </div>
+        </div>
+
+        <div id="statsKpis" class="kpi-grid"></div>
+
+        <div class="insights-grid">
+          <div class="insight-card">
+            <h3>Genre Distribution</h3>
+            <div id="genreChart" class="bar-chart"></div>
+          </div>
+          <div class="insight-card">
+            <h3>Movies by Decade</h3>
+            <div id="decadeChart" class="bar-chart"></div>
+          </div>
+          <div class="insight-card">
+            <h3>Largest Franchises</h3>
+            <div id="franchiseList" class="rank-list"></div>
+          </div>
+          <div class="insight-card">
+            <h3>Top Languages</h3>
+            <div id="languageChart" class="bar-chart"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== MOVIE DETAILS MODAL ==================== -->
+    <div id="movieModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" hidden>
+      <div class="modal-backdrop" data-close-modal="movieModal"></div>
+      <div class="modal-sheet">
+        <button class="modal-close" data-close-modal="movieModal" type="button" aria-label="Close details">×</button>
+        <div id="modalBody"></div>
+      </div>
+    </div>
+
+    <!-- ==================== COMPARE MODAL ==================== -->
+    <div id="compareModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="compareTitle" hidden>
+      <div class="modal-backdrop" data-close-modal="compareModal"></div>
+      <div class="modal-sheet modal-sheet-wide">
+        <button class="modal-close" data-close-modal="compareModal" type="button" aria-label="Close comparison">×</button>
+        <div class="compare-head">
+          <h2 id="compareTitle" class="section-title">Side-by-Side Comparison</h2>
+          <button id="clearCompareBtn" class="ghost-btn" type="button">Clear All</button>
+        </div>
+        <div id="compareBody"></div>
+      </div>
+    </div>
+
+    <!-- ==================== TRAILER MODAL ==================== -->
+    <div id="trailerModal" class="modal" role="dialog" aria-modal="true" aria-label="Movie trailer" hidden>
+      <div class="modal-backdrop" data-close-modal="trailerModal"></div>
+      <div class="modal-sheet modal-trailer">
+        <button class="modal-close" data-close-modal="trailerModal" type="button" aria-label="Close trailer">×</button>
+        <div id="trailerBody"></div>
+      </div>
+    </div>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+      <div class="container footer-inner">
+        <span>MovieFlix v4.0 · Hybrid TF-IDF + Bayesian Quality Engine</span>
+        <span>Metadata &amp; imagery powered by <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a></span>
+      </div>
+    </footer>
+
+    <!-- TOASTS -->
+    <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

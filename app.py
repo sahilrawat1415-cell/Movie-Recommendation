@@ -1,3 +1,4 @@
+import html
 import os
 from typing import Any
 
@@ -17,7 +18,7 @@ st.set_page_config(
 
 API_BASE = os.getenv(
     "API_BASE",
-    "https://movie-rec-466x.onrender.com",
+    "http://127.0.0.1:8000",
 ).rstrip("/")
 
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
@@ -479,7 +480,7 @@ def movie_grid(
                     )
 
                 st.markdown(
-                    f"<div class='movie-title'>{title}</div>",
+                    f"<div class='movie-title'>{html.escape(str(title))}</div>",
                     unsafe_allow_html=True,
                 )
 
@@ -625,57 +626,12 @@ def render_home() -> None:
         return
 
     # --------------------------------------------------------
-    # HOME FEED
+    # HOME FEED (single API call powers both hero and grid)
     # --------------------------------------------------------
-
-    # Use the first available movie as a dynamic hero.
-    hero_movies, hero_error = api_get(
-        "/home",
-        params={
-            "category": "trending",
-            "limit": 1,
-        },
-    )
-
-    if not hero_error and hero_movies:
-        hero = hero_movies[0]
-        hero_title = hero.get("title", "Featured Movie")
-        hero_backdrop = hero.get("backdrop_url") or hero.get("poster_url")
-        hero_overview = hero.get("overview") or "Discover something new today."
-
-        background_style = (
-            f"background-image: linear-gradient(90deg, rgba(0,0,0,.96) 0%, "
-            f"rgba(0,0,0,.72) 40%, rgba(0,0,0,.12) 100%), "
-            f"linear-gradient(0deg, #141414 0%, rgba(20,20,20,0) 55%), "
-            f"url('{hero_backdrop}'); background-size: cover; "
-            f"background-position: center;"
-        ) if hero_backdrop else "background: linear-gradient(90deg, #1c1c1c, #111);"
-
-        st.markdown(
-            f"""
-            <div class="hero" style="{background_style}">
-                <div class="hero-content">
-                    <div class="hero-kicker">Featured</div>
-                    <div class="hero-title">{hero_title}</div>
-                    <div class="hero-description">{hero_overview}</div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        hero_id = hero.get("tmdb_id")
-        if hero_id and st.button("View Featured Movie", key="hero_movie"):
-            go_to_details(hero_id)
 
     category_name = home_category.replace(
         "_", " "
     ).title()
-
-    st.markdown(
-        f"<h3 class='section-title'>{category_name}</h3>",
-        unsafe_allow_html=True,
-    )
 
     movies, error = api_get(
         "/home",
@@ -692,6 +648,41 @@ def render_home() -> None:
     if not movies:
         st.info("No movies available.")
         return
+
+    hero = movies[0]
+    hero_title = html.escape(str(hero.get("title", "Featured Movie")))
+    hero_backdrop = hero.get("backdrop_url") or hero.get("poster_url")
+    hero_overview = html.escape(str(hero.get("overview") or "Discover something new today."))
+
+    background_style = (
+        f"background-image: linear-gradient(90deg, rgba(0,0,0,.96) 0%, "
+        f"rgba(0,0,0,.72) 40%, rgba(0,0,0,.12) 100%), "
+        f"linear-gradient(0deg, #141414 0%, rgba(20,20,20,0) 55%), "
+        f"url('{html.escape(str(hero_backdrop))}'); background-size: cover; "
+        f"background-position: center;"
+    ) if hero_backdrop else "background: linear-gradient(90deg, #1c1c1c, #111);"
+
+    st.markdown(
+        f"""
+        <div class="hero" style="{background_style}">
+            <div class="hero-content">
+                <div class="hero-kicker">Featured</div>
+                <div class="hero-title">{hero_title}</div>
+                <div class="hero-description">{hero_overview}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    hero_id = hero.get("tmdb_id")
+    if hero_id and st.button("View Featured Movie", key="hero_movie"):
+        go_to_details(hero_id)
+
+    st.markdown(
+        f"<h3 class='section-title'>{html.escape(category_name)}</h3>",
+        unsafe_allow_html=True,
+    )
 
     movie_grid(
         movies,
@@ -750,6 +741,11 @@ def render_details() -> None:
 
     backdrop_url = data.get("backdrop_url")
 
+    safe_title = html.escape(str(title))
+    safe_release = html.escape(str(release_date))
+    safe_genres = html.escape(str(genre_text))
+    safe_overview = html.escape(str(data.get("overview") or "No overview available."))
+
     if backdrop_url:
         st.markdown(
             f"""
@@ -757,16 +753,16 @@ def render_details() -> None:
                 background-image:
                     linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.65) 45%, rgba(0,0,0,.15) 100%),
                     linear-gradient(0deg, #141414 0%, rgba(20,20,20,0) 60%),
-                    url('{backdrop_url}');
+                    url('{html.escape(str(backdrop_url))}');
                 background-size: cover;
                 background-position: center;
             ">
                 <div class="hero-content">
                     <div class="hero-kicker">Movie Details</div>
-                    <div class="hero-title">{title}</div>
-                    <div class="hero-meta">{release_date} &nbsp; • &nbsp; {genre_text}</div>
+                    <div class="hero-title">{safe_title}</div>
+                    <div class="hero-meta">{safe_release} &nbsp; • &nbsp; {safe_genres}</div>
                     <div class="hero-description">
-                        {data.get("overview") or "No overview available."}
+                        {safe_overview}
                     </div>
                 </div>
             </div>
@@ -789,18 +785,18 @@ def render_details() -> None:
 
     with info_col:
         st.markdown(
-            f"<div class='details-title'>{title}</div>",
+            f"<div class='details-title'>{safe_title}</div>",
             unsafe_allow_html=True,
         )
 
         st.markdown(
-            f"<div class='details-meta'>{release_date} &nbsp; • &nbsp; {genre_text}</div>",
+            f"<div class='details-meta'>{safe_release} &nbsp; • &nbsp; {safe_genres}</div>",
             unsafe_allow_html=True,
         )
 
         st.markdown(
             f"<div class='details-overview'>"
-            f"{data.get('overview') or 'No overview available.'}"
+            f"{safe_overview}"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -824,6 +820,7 @@ def render_details() -> None:
         "/movie/search",
         params={
             "query": title,
+            "tmdb_id": movie_id,
             "tfidf_top_n": 12,
             "genre_limit": 12,
         },

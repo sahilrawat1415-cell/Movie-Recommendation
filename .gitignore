@@ -2,4 +2,8 @@
 __pycache__/
 *.pyc
 .env
+.env.local
+.env.*.local
 .ipynb_checkpoints/
+.vscode/
+.vercel/
