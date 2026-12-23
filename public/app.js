@@ -1,6 +1,9 @@
 // MovieFlix v4.0 — Vanilla ES Module SPA (XSS-safe DOM builders, zero framework bloat)
 
 const STORAGE_KEY = "movieflix_library_v1";
+const HOME_CACHE_KEY = "movieflix_home_cache_v1";
+const inflightRequests = new Map();
+const prefetchedIds = new Set();
 
 const LANG_NAMES = {
   en: "English", fr: "French", it: "Italian", ja: "Japanese",
@@ -117,26 +120,59 @@ async function apiFetch(url, options = {}) {
     if (cached && cached.expiresAt > Date.now()) {
       return cached.data;
     }
-  }
-  const resp = await fetch(url, options);
-  if (!resp.ok) {
-    let detail = `Request failed (${resp.status})`;
-    try {
-      const data = await resp.json();
-      if (data && data.detail) detail = data.detail;
-    } catch {
-      // ignore json parse error
+    if (inflightRequests.has(url)) {
+      return inflightRequests.get(url);
     }
-    throw new Error(detail);
   }
-  const data = await resp.json();
+  const reqPromise = (async () => {
+    const resp = await fetch(url, options);
+    if (!resp.ok) {
+      let detail = `Request failed (${resp.status})`;
+      try {
+        const data = await resp.json();
+        if (data && data.detail) detail = data.detail;
+      } catch {
+        // ignore json parse error
+      }
+      throw new Error(detail);
+    }
+    const data = await resp.json();
+    if (isGet && !url.startsWith("/api/surprise")) {
+      apiCache.set(url, { data, expiresAt: Date.now() + API_CACHE_TTL_MS });
+      if (apiCache.size > 160) {
+        apiCache.delete(apiCache.keys().next().value);
+      }
+    }
+    return data;
+  })().finally(() => {
+    inflightRequests.delete(url);
+  });
+
   if (isGet && !url.startsWith("/api/surprise")) {
-    apiCache.set(url, { data, expiresAt: Date.now() + API_CACHE_TTL_MS });
-    if (apiCache.size > 120) {
-      apiCache.delete(apiCache.keys().next().value);
-    }
+    inflightRequests.set(url, reqPromise);
   }
-  return data;
+  return reqPromise;
+}
+
+function prefetchMovie(tmdbId) {
+  const id = Number(tmdbId);
+  if (!id || prefetchedIds.has(id)) return;
+  prefetchedIds.add(id);
+  apiFetch(`/api/movie/${id}`).catch(() => {});
+  apiFetch(`/api/recommend/similar?tmdb_id=${id}&top_n=12&quality_weight=${state.detailQuality}`).catch(() => {});
+}
+
+function warmSecondaryCategories() {
+  const run = () => {
+    for (const cat of ["popular", "top_rated", "now_playing", "upcoming"]) {
+      apiFetch(`/api/home?category=${cat}&limit=20`).catch(() => {});
+    }
+  };
+  if ("requestIdleCallback" in window) {
+    window.requestIdleCallback(run, { timeout: 2000 });
+  } else {
+    setTimeout(run, 1200);
+  }
 }
 
 function createPosterImg(url, tmdbId, title, { className = "", size = "w342", fallbackClass = "poster-fallback" } = {}) {
@@ -359,6 +395,7 @@ function createMovieCard(movie) {
     whyPills.push(el("span", { class: "why-pill is-studio" }, movie.shared_studios[0]));
   }
 
+  let hoverTimer;
   return el(
     "article",
     {
@@ -366,6 +403,10 @@ function createMovieCard(movie) {
       tabindex: "0",
       role: "button",
       "aria-label": `Open details for ${movie.title}`,
+      onpointerenter: () => {
+        hoverTimer = setTimeout(() => prefetchMovie(id), 80);
+      },
+      onpointerleave: () => clearTimeout(hoverTimer),
       onclick: () => openMovieDetails(id),
       onkeydown: (e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -421,7 +462,7 @@ function renderHero(movie) {
   const wlLabel = isInWatchlist(movie.tmdb_id) ? "✓ In Watchlist" : "+ Watchlist";
 
   slot.append(
-    bgUrl ? el("img", { class: "hero-bg", src: bgUrl, alt: movie.title }) : null,
+    bgUrl ? el("img", { class: "hero-bg", src: bgUrl, alt: movie.title, fetchpriority: "high", decoding: "async" }) : null,
     el("div", { class: "hero-overlay" }),
     el(
       "div",
@@ -524,7 +565,22 @@ async function loadDiscoverFeed({ append = false, updateHero = false } = {}) {
   if (!append) {
     state.browseOffset = 0;
     state.browseItems = [];
-    renderSkeletons(grid, 12);
+    if (!useBrowse && state.category === "trending") {
+      try {
+        const cachedHome = JSON.parse(localStorage.getItem(HOME_CACHE_KEY) || "null");
+        if (cachedHome && Array.isArray(cachedHome.items) && cachedHome.items.length) {
+          renderGrid(grid, cachedHome.items);
+          metaEl.textContent = `${cachedHome.items.length} curated picks`;
+          if (updateHero) renderHero(cachedHome.items[0]);
+        } else {
+          renderSkeletons(grid, 12);
+        }
+      } catch {
+        renderSkeletons(grid, 12);
+      }
+    } else {
+      renderSkeletons(grid, 12);
+    }
   }
 
   titleEl.textContent = CATEGORY_LABELS[state.category] || "Discover";
@@ -541,7 +597,7 @@ async function loadDiscoverFeed({ append = false, updateHero = false } = {}) {
       const params = buildFilterParams();
       params.set("preset", preset);
       params.set("offset", String(state.browseOffset));
-      params.set("limit", "24");
+      params.set("limit", "20");
       const data = await apiFetch(`/api/browse?${params.toString()}`);
       state.browseTotal = data.total;
       state.browseItems = append ? [...state.browseItems, ...data.results] : data.results;
@@ -551,11 +607,18 @@ async function loadDiscoverFeed({ append = false, updateHero = false } = {}) {
       loadMoreBtn.hidden = state.browseOffset >= data.total;
       if (updateHero && state.browseItems.length) renderHero(state.browseItems[0]);
     } else {
-      const items = await apiFetch(`/api/home?category=${encodeURIComponent(state.category)}&limit=24`);
+      const items = await apiFetch(`/api/home?category=${encodeURIComponent(state.category)}&limit=20`);
       renderGrid(grid, items);
       metaEl.textContent = `${items.length} curated picks`;
       loadMoreBtn.hidden = true;
       if (updateHero && items.length) renderHero(items[0]);
+      if (state.category === "trending" && items.length) {
+        try {
+          localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ ts: Date.now(), items }));
+        } catch {
+          // ignore storage quota
+        }
+      }
     }
   } catch (err) {
     clear(grid);
@@ -615,7 +678,7 @@ const runDropdownSearch = debounce(async (query) => {
   } catch {
     dropdown.hidden = true;
   }
-}, 200);
+}, 120);
 
 async function runFullSearch(query) {
   const q = query.trim();
@@ -1542,6 +1605,7 @@ async function init() {
   }
   await loadDiscoverFeed({ updateHero: true });
   refreshForYouShelf();
+  warmSecondaryCategories();
 }
 
 init();

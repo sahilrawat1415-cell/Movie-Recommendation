@@ -162,8 +162,8 @@ def get_http_client() -> httpx.AsyncClient:
     loop = asyncio.get_running_loop()
     if _http_client is None or _http_client.is_closed or _http_client_loop is not loop:
         _http_client = httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0, connect=5.0),
-            limits=httpx.Limits(max_connections=30, max_keepalive_connections=10),
+            timeout=httpx.Timeout(6.0, connect=3.0),
+            limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
         )
         _http_client_loop = loop
     return _http_client
@@ -207,10 +207,10 @@ async def add_security_headers(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     elif path.startswith("/api/poster/"):
         response.headers.setdefault("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000")
-    elif path.startswith(("/api/home", "/api/browse", "/api/movie/", "/api/recommend/similar", "/api/recommend/genre")):
-        response.headers.setdefault("Cache-Control", "public, max-age=300, s-maxage=900, stale-while-revalidate=86400")
+    elif path.startswith(("/api/home", "/api/browse", "/api/movie/", "/api/recommend/", "/api/search", "/api/compare")):
+        response.headers.setdefault("Cache-Control", "public, max-age=900, s-maxage=3600, stale-while-revalidate=86400")
     elif path.startswith("/api/"):
-        response.headers.setdefault("Cache-Control", "public, max-age=120, s-maxage=300, stale-while-revalidate=3600")
+        response.headers.setdefault("Cache-Control", "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400")
     return response
 
 
@@ -931,10 +931,9 @@ async def browse(
         data = await tmdb_get("/discover/movie", params)
         if data and data.get("results"):
             cards = [_tmdb_result_to_card(m) for m in data["results"][:limit]]
-            # Also fetch next page if limit > 20
             if limit > 20 and int(data.get("total_pages") or 1) > page:
-                params["page"] = page + 1
-                data2 = await tmdb_get("/discover/movie", params)
+                params_p2 = dict(params, page=page + 1)
+                data2 = await tmdb_get("/discover/movie", params_p2)
                 if data2 and data2.get("results"):
                     seen = {c["tmdb_id"] for c in cards}
                     for m in data2["results"]:
@@ -979,21 +978,12 @@ async def search_movies(
 ):
     t0 = time.perf_counter()
     parsed_genres = _parse_genres_param(genres)
-    local_results = engine.search_local(
-        query=query,
-        limit=limit,
-        genres=parsed_genres,
-        min_rating=min_rating,
-        year_min=year_min,
-        year_max=year_max,
-        language=language,
-    )
-
     merged: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
     has_filters = any([parsed_genres, min_rating > 0, year_min, year_max, language])
 
-    # Lead with LIVE TMDB results first so brand-new 2018-2026+ movies appear at the top!
+    # Lead with LIVE TMDB results first, and SKIP the 45k catalog unpack/scan
+    # when TMDB already filled the requested limit (cuts cold search by ~600ms!).
     if include_tmdb and TMDB_API_KEY and not has_filters:
         tmdb_data = await tmdb_get(
             "/search/movie",
@@ -1008,13 +998,23 @@ async def search_movies(
                 if len(merged) >= limit:
                     break
 
-    for m in local_results:
-        if len(merged) >= limit:
-            break
-        mid = int(m["tmdb_id"])
-        if mid not in seen_ids:
-            merged.append(m)
-            seen_ids.add(mid)
+    if len(merged) < limit:
+        local_results = engine.search_local(
+            query=query,
+            limit=limit,
+            genres=parsed_genres,
+            min_rating=min_rating,
+            year_min=year_min,
+            year_max=year_max,
+            language=language,
+        )
+        for m in local_results:
+            if len(merged) >= limit:
+                break
+            mid = int(m["tmdb_id"])
+            if mid not in seen_ids:
+                merged.append(m)
+                seen_ids.add(mid)
 
     return {
         "query": query,
@@ -1050,10 +1050,25 @@ async def recommend_similar(
 
     t0 = time.perf_counter()
     parsed_genres = _parse_genres_param(genres)
-    seed, q_terms, q_weights, seed_genres, seed_col_id = await get_movie_vector_and_meta(
-        tmdb_id=tmdb_id,
-        title=title,
-    )
+
+    # Fire live TMDB /recommendations + /similar IN PARALLEL with seed metadata lookup
+    # when tmdb_id is known (eliminates an entire sequential TMDB round-trip!).
+    want_live = bool(include_new and TMDB_API_KEY and (year_max is None or year_max >= 2018))
+    if want_live and tmdb_id is not None:
+        seed_res, rec_resp, sim_resp = await asyncio.gather(
+            get_movie_vector_and_meta(tmdb_id=tmdb_id, title=title),
+            tmdb_get(f"/movie/{int(tmdb_id)}/recommendations", {"language": "en-US", "page": 1}),
+            tmdb_get(f"/movie/{int(tmdb_id)}/similar", {"language": "en-US", "page": 1}),
+        )
+        seed, q_terms, q_weights, seed_genres, seed_col_id = seed_res
+        prefetched_raw = (rec_resp, sim_resp)
+    else:
+        seed, q_terms, q_weights, seed_genres, seed_col_id = await get_movie_vector_and_meta(
+            tmdb_id=tmdb_id,
+            title=title,
+        )
+        prefetched_raw = None
+
     if seed is None or q_terms is None or len(q_terms) == 0:
         return {
             "source": "unavailable",
@@ -1081,8 +1096,23 @@ async def recommend_similar(
     )
 
     live_recs: list[dict[str, Any]] = []
-    if include_new and TMDB_API_KEY and (year_max is None or year_max >= 2018):
-        raw_candidates = await fetch_live_candidates_for_seed(seed_id, seed_genres)
+    if want_live:
+        if prefetched_raw is not None:
+            seen_cand: dict[int, tuple[dict[str, Any], float]] = {}
+            for resp, prior in zip(prefetched_raw, (0.09, 0.05)):
+                if not isinstance(resp, dict):
+                    continue
+                for raw in (resp.get("results") or [])[:20]:
+                    if not raw.get("id") or not raw.get("title"):
+                        continue
+                    mid = int(raw["id"])
+                    if mid == seed_id:
+                        continue
+                    if mid not in seen_cand or prior > seen_cand[mid][1]:
+                        seen_cand[mid] = (_tmdb_result_to_card(raw), prior)
+            raw_candidates = list(seen_cand.values())
+        else:
+            raw_candidates = await fetch_live_candidates_for_seed(seed_id, seed_genres)
         q_map = {int(t): float(w) for t, w in zip(q_terms, q_weights)}
         for card, prior in raw_candidates:
             if not _passes_candidate_filters(
@@ -1154,7 +1184,6 @@ async def recommend_mood(
         inferred_gids = _infer_mood_genre_ids(query)
         inferred_names = {TMDB_GENRE_ID_TO_NAME[g] for g in inferred_gids if g in TMDB_GENRE_ID_TO_NAME}
         tasks = [
-            tmdb_get("/search/movie", {"query": query, "include_adult": "false", "language": "en-US", "page": 1}),
             tmdb_get(
                 "/discover/movie",
                 {
@@ -1167,7 +1196,10 @@ async def recommend_mood(
                 },
             ),
         ]
-        if inferred_gids:
+        # Only query TMDB title search for short phrases (long mood descriptions won't match titles)
+        if len(query.split()) <= 3:
+            tasks.append(tmdb_get("/search/movie", {"query": query, "include_adult": "false", "language": "en-US", "page": 1}))
+        elif inferred_gids:
             tasks.append(
                 tmdb_get(
                     "/discover/movie",
