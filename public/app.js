@@ -326,14 +326,11 @@ function createMovieCard(movie) {
 
   const posterContent = createPosterImg(movie.poster_url, id, movie.title, { size: "w342" });
 
-  const isNew = Boolean(movie.year && Number(movie.year) >= 2025);
   const leftBadge = movie.same_franchise
     ? el("span", { class: "badge-franchise" }, "Same Series")
     : movie.match_percent
       ? el("span", { class: "badge-match" }, `${movie.match_percent}% match`)
-      : isNew
-        ? el("span", { class: "badge-live" }, "New")
-        : null;
+      : null;
 
   const rightBadge = rating ? el("span", { class: "badge-dark" }, `★ ${rating}`) : null;
 
