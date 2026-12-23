@@ -107,7 +107,17 @@ function debounce(fn, delay = 220) {
 // ============================================================
 // API CLIENT
 // ============================================================
+const apiCache = new Map();
+const API_CACHE_TTL_MS = 5 * 60 * 1000;
+
 async function apiFetch(url, options = {}) {
+  const isGet = !options.method || options.method.toUpperCase() === "GET";
+  if (isGet && !url.startsWith("/api/surprise")) {
+    const cached = apiCache.get(url);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
   const resp = await fetch(url, options);
   if (!resp.ok) {
     let detail = `Request failed (${resp.status})`;
@@ -119,7 +129,37 @@ async function apiFetch(url, options = {}) {
     }
     throw new Error(detail);
   }
-  return resp.json();
+  const data = await resp.json();
+  if (isGet && !url.startsWith("/api/surprise")) {
+    apiCache.set(url, { data, expiresAt: Date.now() + API_CACHE_TTL_MS });
+    if (apiCache.size > 120) {
+      apiCache.delete(apiCache.keys().next().value);
+    }
+  }
+  return data;
+}
+
+function createPosterImg(url, tmdbId, title, { className = "", size = "w342", fallbackClass = "poster-fallback" } = {}) {
+  if (!url) {
+    return el("div", { class: fallbackClass }, title);
+  }
+  const img = el("img", {
+    class: className || undefined,
+    src: url,
+    alt: `${title} poster`,
+    loading: "lazy",
+    decoding: "async",
+  });
+  let healed = false;
+  img.addEventListener("error", () => {
+    if (!healed && tmdbId) {
+      healed = true;
+      img.src = `/api/poster/${encodeURIComponent(tmdbId)}?size=${size}`;
+      return;
+    }
+    img.replaceWith(el("div", { class: fallbackClass }, title));
+  });
+  return img;
 }
 
 // ============================================================
@@ -248,9 +288,7 @@ function createMovieCard(movie) {
         .join(" · ")
     : "";
 
-  const posterContent = movie.poster_url
-    ? el("img", { src: movie.poster_url, alt: `${movie.title} poster`, loading: "lazy" })
-    : el("div", { class: "poster-fallback" }, movie.title);
+  const posterContent = createPosterImg(movie.poster_url, id, movie.title, { size: "w342" });
 
   const isNew = movie.source_type === "tmdb_live" || (movie.year && Number(movie.year) >= 2018);
   const leftBadge = movie.same_franchise
@@ -906,6 +944,11 @@ async function openMovieDetails(tmdbId) {
   body.appendChild(el("div", { style: "padding:64px;text-align:center;color:var(--muted)" }, "Loading movie details…"));
   openModal("movieModal");
 
+  // Start details AND hybrid recommendations IN PARALLEL (eliminates sequential waterfall!)
+  const recsPromise = apiFetch(
+    `/api/recommend/similar?tmdb_id=${id}&top_n=12&quality_weight=${state.detailQuality}`
+  ).catch((err) => ({ _error: err.message }));
+
   try {
     const d = await apiFetch(`/api/movie/${id}`);
     clear(body);
@@ -1035,9 +1078,11 @@ async function openMovieDetails(tmdbId) {
       el(
         "div",
         { class: "detail-top" },
-        d.poster_url
-          ? el("img", { class: "detail-poster", src: d.poster_url, alt: d.title })
-          : el("div", { class: "detail-poster poster-fallback" }, d.title),
+        createPosterImg(d.poster_url, id, d.title, {
+          className: "detail-poster",
+          size: "w500",
+          fallbackClass: "detail-poster poster-fallback",
+        }),
         el(
           "div",
           {},
@@ -1143,7 +1188,25 @@ async function openMovieDetails(tmdbId) {
     }
 
     body.append(hero, content);
-    loadDetailRecs(id, d.title, recsGrid, recsMeta);
+    renderSkeletons(recsGrid, 6);
+    recsPromise.then((data) => {
+      if (state.currentDetailId !== id) return;
+      if (data._error) {
+        recsMeta.textContent = data._error;
+        clear(recsGrid);
+        return;
+      }
+      if (data.source === "hybrid_live") {
+        recsMeta.textContent = `Live TMDB (${data.live_candidates_scored} new movies scored) + 45k catalog (${data.latency_ms} ms)`;
+      } else if (data.source === "hybrid_tfidf") {
+        recsMeta.textContent = `Hybrid TF-IDF + Bayesian quality (${data.latency_ms} ms)`;
+      } else if (data.source === "tmdb_live") {
+        recsMeta.textContent = `Live TMDB match analysis (${data.live_candidates_scored || data.results.length} scored, ${data.latency_ms} ms)`;
+      } else {
+        recsMeta.textContent = "No recommendations available for this title yet.";
+      }
+      renderGrid(recsGrid, data.results);
+    });
   } catch (err) {
     clear(body);
     body.appendChild(el("div", { style: "padding:48px;text-align:center" }, el("h3", {}, "Could not load movie"), el("p", { class: "muted" }, err.message)));
@@ -1492,14 +1555,14 @@ function wireEvents() {
 async function init() {
   loadLibrary();
   wireEvents();
-  await Promise.all([loadMeta(), loadDiscoverFeed({ updateHero: true })]);
-  refreshForYouShelf();
-
-  // Deep link support: ?movie=<id>
+  // Fire metadata non-blockingly so Discover hero & grid paint immediately
+  loadMeta();
   const movieParam = new URLSearchParams(window.location.search).get("movie");
   if (movieParam && /^\d+$/.test(movieParam)) {
     openMovieDetails(Number(movieParam));
   }
+  await loadDiscoverFeed({ updateHero: true });
+  refreshForYouShelf();
 }
 
 init();

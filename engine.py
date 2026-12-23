@@ -24,12 +24,12 @@ def _norm_title(text: str) -> str:
     return " ".join(CLEAN_RE.findall(str(text).lower()))
 
 
-def make_img_url(path: Optional[str]) -> Optional[str]:
+def make_img_url(path: Optional[str], size: str = "w342") -> Optional[str]:
     if not path:
         return None
     if path.startswith("http"):
         return path
-    return f"{TMDB_IMG_500}{path}"
+    return f"https://image.tmdb.org/t/p/{size}{path}"
 
 
 def _humanize_term(term: str) -> str:
@@ -44,6 +44,8 @@ class MovieEngine:
     def __init__(self, artifacts_dir: str) -> None:
         self.artifacts_dir = artifacts_dir
         self._lock = threading.Lock()
+        self._catalog_loaded = False
+        self._index_loaded = False
         self._loaded = False
 
         self.movies: list[dict[str, Any]] = []
@@ -86,18 +88,15 @@ class MovieEngine:
         self.has_poster: np.ndarray = np.empty(0, dtype=bool)
         self.load_time_ms: float = 0.0
 
-    def ensure_loaded(self) -> None:
-        if self._loaded:
+    def ensure_catalog_loaded(self) -> None:
+        if self._catalog_loaded:
             return
         with self._lock:
-            if self._loaded:
+            if self._catalog_loaded:
                 return
             t0 = time.perf_counter()
 
             catalog_path = os.path.join(self.artifacts_dir, "catalog.json.gz")
-            index_path = os.path.join(self.artifacts_dir, "tfidf_index.npz")
-            vocab_path = os.path.join(self.artifacts_dir, "vocab.json.gz")
-
             with gzip.open(catalog_path, "rt", encoding="utf-8") as f:
                 catalog = json.load(f)
 
@@ -170,11 +169,27 @@ class MovieEngine:
             self.title_to_indices = title_to_indices
             self.collection_to_indices = collection_to_indices
 
+            self.load_time_ms = round((time.perf_counter() - t0) * 1000, 1)
+            self._catalog_loaded = True
+
+    def ensure_loaded(self) -> None:
+        self.ensure_catalog_loaded()
+        if self._index_loaded:
+            return
+        with self._lock:
+            if self._index_loaded:
+                return
+            t0 = time.perf_counter()
+
+            index_path = os.path.join(self.artifacts_dir, "tfidf_index.npz")
+            vocab_path = os.path.join(self.artifacts_dir, "vocab.json.gz")
+
+            # Keep compact float16 arrays in RAM to slash load time and memory footprint
             with np.load(index_path, allow_pickle=False) as npz:
-                self.csr_data = npz["csr_data"].astype(np.float32)
+                self.csr_data = npz["csr_data"]
                 self.csr_indices = npz["csr_indices"]
                 self.csr_indptr = npz["csr_indptr"]
-                self.csc_data = npz["csc_data"].astype(np.float32)
+                self.csc_data = npz["csc_data"]
                 self.csc_indices = npz["csc_indices"]
                 self.csc_indptr = npz["csc_indptr"]
                 self.idf = npz["idf"].astype(np.float32)
@@ -186,7 +201,8 @@ class MovieEngine:
             self.terms = vocab_data["terms"]
             self.stop_words = set(vocab_data["stop_words"])
 
-            self.load_time_ms = round((time.perf_counter() - t0) * 1000, 1)
+            self.load_time_ms = round(self.load_time_ms + (time.perf_counter() - t0) * 1000, 1)
+            self._index_loaded = True
             self._loaded = True
 
     def format_card(self, idx: int) -> dict[str, Any]:
@@ -195,7 +211,7 @@ class MovieEngine:
         return {
             "tmdb_id": int(m["id"]),
             "title": m["t"],
-            "poster_url": make_img_url(m["pp"]),
+            "poster_url": make_img_url(m["pp"], size="w500"),
             "release_date": m["d"] or None,
             "year": m["y"] or None,
             "vote_average": m["r"],
@@ -232,7 +248,7 @@ class MovieEngine:
             "budget": budget or None,
             "revenue": revenue or None,
             "roi_percent": roi,
-            "poster_url": make_img_url(m["pp"]),
+            "poster_url": make_img_url(m["pp"], size="w500"),
             "backdrop_url": None,
             "genres": [{"id": gid, "name": self.genres[gid]} for gid in m["g"]],
             "collection": (
@@ -278,7 +294,7 @@ class MovieEngine:
             s = int(indptr[ti])
             e = int(indptr[ti + 1])
             if s < e:
-                scores[indices[s:e]] += data[s:e] * float(w)
+                scores[indices[s:e]] += data[s:e].astype(np.float32) * float(w)
         return scores
 
     def _build_filter_mask(
@@ -898,7 +914,7 @@ class MovieEngine:
         return seeds, recs
 
     def get_collection_movies(self, collection_id: int, exclude_tmdb_id: Optional[int] = None) -> list[dict[str, Any]]:
-        self.ensure_loaded()
+        self.ensure_catalog_loaded()
         indices = self.collection_to_indices.get(int(collection_id), [])
         items = [
             self.format_card(i)
@@ -918,7 +934,7 @@ class MovieEngine:
         year_max: Optional[int] = None,
         language: Optional[str] = None,
     ) -> list[dict[str, Any]]:
-        self.ensure_loaded()
+        self.ensure_catalog_loaded()
         q_raw = query.strip().lower()
         q_norm = _norm_title(query)
         if not q_norm:
@@ -969,7 +985,7 @@ class MovieEngine:
         offset: int = 0,
         limit: int = 24,
     ) -> tuple[int, list[dict[str, Any]]]:
-        self.ensure_loaded()
+        self.ensure_catalog_loaded()
         min_votes = 0
         if preset == "hidden_gems":
             min_rating = max(min_rating, 7.3)
@@ -1041,7 +1057,7 @@ class MovieEngine:
         year_min: Optional[int] = None,
         year_max: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:
-        self.ensure_loaded()
+        self.ensure_catalog_loaded()
         mask = self._build_filter_mask(
             genres=[genre] if genre else None,
             min_rating=min_rating,

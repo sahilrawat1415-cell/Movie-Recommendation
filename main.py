@@ -13,6 +13,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -170,7 +171,8 @@ def get_http_client() -> httpx.AsyncClient:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    engine.ensure_loaded()
+    # Do not block cold start eagerly loading 45k TF-IDF artifacts;
+    # routes load catalog/index lazily on demand so live TMDB routes respond immediately.
     client = get_http_client()
     yield
     if not client.is_closed:
@@ -198,8 +200,17 @@ async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    if request.url.path.startswith("/api/"):
-        response.headers.setdefault("Cache-Control", "public, max-age=60")
+    path = request.url.path
+    if path in {"/api/meta", "/api/stats"}:
+        response.headers.setdefault("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800")
+    elif path.startswith("/api/surprise"):
+        response.headers["Cache-Control"] = "no-store"
+    elif path.startswith("/api/poster/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000")
+    elif path.startswith(("/api/home", "/api/browse", "/api/movie/", "/api/recommend/similar", "/api/recommend/genre")):
+        response.headers.setdefault("Cache-Control", "public, max-age=300, s-maxage=900, stale-while-revalidate=86400")
+    elif path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=120, s-maxage=300, stale-while-revalidate=3600")
     return response
 
 
@@ -318,11 +329,10 @@ async def tmdb_get(path: str, params: dict[str, Any], *, required: bool = False)
 
 
 def _tmdb_result_to_card(m: dict[str, Any]) -> dict[str, Any]:
-    engine.ensure_loaded()
     mid = int(m["id"])
     rel = m.get("release_date") or None
     year = int(rel[:4]) if rel and len(rel) >= 4 and rel[:4].isdigit() else None
-    local_idx = engine.tmdb_to_idx.get(mid)
+    local_idx = engine.tmdb_to_idx.get(mid) if engine._catalog_loaded else None
     genres: list[str] = []
     genre_ids = m.get("genre_ids") or []
     if genre_ids:
@@ -334,7 +344,7 @@ def _tmdb_result_to_card(m: dict[str, Any]) -> dict[str, Any]:
     return {
         "tmdb_id": mid,
         "title": m.get("title") or m.get("name") or "Untitled",
-        "poster_url": make_img_url(m.get("poster_path")),
+        "poster_url": make_img_url(m.get("poster_path"), size="w342"),
         "backdrop_url": _make_backdrop_url(m.get("backdrop_path")),
         "overview": m.get("overview") or None,
         "release_date": rel,
@@ -525,8 +535,7 @@ def _extract_providers(providers_payload: Optional[dict[str, Any]], region: str 
 
 
 async def fetch_enriched_movie(tmdb_id: int, region: str = "US") -> dict[str, Any]:
-    engine.ensure_loaded()
-    local_idx = engine.tmdb_to_idx.get(int(tmdb_id))
+    local_idx = engine.tmdb_to_idx.get(int(tmdb_id)) if engine._catalog_loaded else None
     local_details = engine.format_details(local_idx) if local_idx is not None else None
 
     tmdb_data = await tmdb_get(
@@ -535,10 +544,19 @@ async def fetch_enriched_movie(tmdb_id: int, region: str = "US") -> dict[str, An
             "language": "en-US",
             "append_to_response": "credits,videos,watch/providers,keywords",
         },
-        required=(local_details is None),
+        required=False,
     )
 
-    if not tmdb_data and local_details:
+    if not tmdb_data:
+        if local_details is None:
+            engine.ensure_catalog_loaded()
+            local_idx = engine.tmdb_to_idx.get(int(tmdb_id))
+            local_details = engine.format_details(local_idx) if local_idx is not None else None
+        if local_details is None:
+            raise HTTPException(
+                status_code=503 if not TMDB_API_KEY else 404,
+                detail="Movie not found" if TMDB_API_KEY else "TMDB_API_KEY is not configured.",
+            )
         col_movies = (
             engine.get_collection_movies(local_details["collection"]["id"], exclude_tmdb_id=tmdb_id)
             if local_details.get("collection")
@@ -554,7 +572,6 @@ async def fetch_enriched_movie(tmdb_id: int, region: str = "US") -> dict[str, An
         })
         return local_details
 
-    assert tmdb_data is not None
     cast, directors = _extract_credits(tmdb_data.get("credits"))
     trailer = _extract_trailer(tmdb_data.get("videos"))
     providers = _extract_providers(tmdb_data.get("watch/providers"), region=region)
@@ -573,11 +590,19 @@ async def fetch_enriched_movie(tmdb_id: int, region: str = "US") -> dict[str, An
     else:
         col_info = None
 
-    col_movies = (
-        engine.get_collection_movies(col_info["id"], exclude_tmdb_id=tmdb_id)
-        if col_info and col_info.get("id")
-        else []
-    )
+    # Fetch LIVE collection parts from TMDB so posters never 404 and new sequels appear!
+    col_movies: list[dict[str, Any]] = []
+    if col_info and col_info.get("id"):
+        live_col = await tmdb_get(f"/collection/{col_info['id']}", {"language": "en-US"})
+        if live_col and live_col.get("parts"):
+            col_movies = [
+                _tmdb_result_to_card(part)
+                for part in live_col["parts"]
+                if part.get("id") and int(part["id"]) != int(tmdb_id)
+            ]
+            col_movies.sort(key=lambda m: m.get("release_date") or "9999")
+        elif engine._catalog_loaded:
+            col_movies = engine.get_collection_movies(col_info["id"], exclude_tmdb_id=tmdb_id)
 
     return {
         "tmdb_id": int(tmdb_data["id"]),
@@ -595,7 +620,7 @@ async def fetch_enriched_movie(tmdb_id: int, region: str = "US") -> dict[str, An
         "budget": budget or None,
         "revenue": revenue or None,
         "roi_percent": roi,
-        "poster_url": make_img_url(tmdb_data.get("poster_path")) or (local_details["poster_url"] if local_details else None),
+        "poster_url": make_img_url(tmdb_data.get("poster_path"), size="w500") or (local_details["poster_url"] if local_details else None),
         "backdrop_url": _make_backdrop_url(tmdb_data.get("backdrop_path")),
         "genres": tmdb_data.get("genres") or (local_details["genres"] if local_details else []),
         "keywords": _extract_tmdb_keywords(tmdb_data.get("keywords")),
@@ -743,16 +768,47 @@ def health():
     }
 
 
+@app.get("/api/poster/{tmdb_id}")
+async def resolve_live_poster(tmdb_id: int, size: str = Query("w342")):
+    """Resolve a fresh TMDB poster URL whenever a legacy 2017 catalog poster_path returns 404."""
+    allowed_sizes = {"w185", "w342", "w500"}
+    safe_size = size if size in allowed_sizes else "w342"
+    data = await tmdb_get(f"/movie/{tmdb_id}", {"language": "en-US"})
+    if data and data.get("poster_path"):
+        return RedirectResponse(
+            url=f"https://image.tmdb.org/t/p/{safe_size}{data['poster_path']}",
+            status_code=302,
+            headers={"Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000"},
+        )
+    return Response(status_code=404)
+
+
 @app.get("/api/meta")
 def meta():
-    engine.ensure_loaded()
+    if engine._catalog_loaded:
+        return {
+            "genres": engine.genres,
+            "languages": engine.stats.get("top_languages", []),
+            "year_min": engine.stats.get("year_min", 1900),
+            "year_max": max(int(engine.stats.get("year_max", 2020)), 2026),
+            "mood_presets": MOOD_PRESETS,
+            "total_movies": engine.n_movies,
+            "tmdb_configured": bool(TMDB_API_KEY),
+            "live_tmdb_scoring": bool(TMDB_API_KEY),
+        }
     return {
-        "genres": engine.genres,
-        "languages": engine.stats.get("top_languages", []),
-        "year_min": engine.stats.get("year_min", 1900),
-        "year_max": max(int(engine.stats.get("year_max", 2020)), 2026),
+        "genres": sorted(TMDB_GENRE_ID_TO_NAME.values()),
+        "languages": [
+            {"code": "en", "count": 32269}, {"code": "fr", "count": 2438},
+            {"code": "it", "count": 1529}, {"code": "ja", "count": 1350},
+            {"code": "de", "count": 1080}, {"code": "es", "count": 994},
+            {"code": "ru", "count": 826}, {"code": "hi", "count": 508},
+            {"code": "ko", "count": 444}, {"code": "zh", "count": 409},
+        ],
+        "year_min": 1888,
+        "year_max": 2026,
         "mood_presets": MOOD_PRESETS,
-        "total_movies": engine.n_movies,
+        "total_movies": 45421,
         "tmdb_configured": bool(TMDB_API_KEY),
         "live_tmdb_scoring": bool(TMDB_API_KEY),
     }
@@ -760,7 +816,7 @@ def meta():
 
 @app.get("/api/stats")
 def stats():
-    engine.ensure_loaded()
+    engine.ensure_catalog_loaded()
     return {
         **engine.stats,
         "engine_load_ms": engine.load_time_ms,
@@ -774,7 +830,6 @@ async def home(
     category: str = Query("trending"),
     limit: int = Query(24, ge=1, le=50),
 ):
-    engine.ensure_loaded()
     local_map = {
         "trending": "popular",
         "popular": "popular",
@@ -796,6 +851,7 @@ async def home(
             cards = [_tmdb_result_to_card(m) for m in data["results"][:limit]]
             return cards
 
+    engine.ensure_catalog_loaded()
     _, fallback = engine.browse_local(preset=local_map[category], limit=limit)
     return fallback
 

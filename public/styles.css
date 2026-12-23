@@ -1273,7 +1273,37 @@ a:hover {
   display: flex;
   gap: 12px;
   overflow-x: auto;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #343446 transparent;
+}
+
+.cast-strip::-webkit-scrollbar,
+.search-dropdown::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+
+.cast-strip::-webkit-scrollbar-track,
+.search-dropdown::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+}
+
+.cast-strip::-webkit-scrollbar-thumb,
+.search-dropdown::-webkit-scrollbar-thumb {
+  background: #343446;
+  border-radius: 999px;
+}
+
+.cast-strip::-webkit-scrollbar-thumb:hover,
+.search-dropdown::-webkit-scrollbar-thumb:hover {
+  background: #4f5069;
+}
+
+.detail-overview,
+.detail-title {
+  overflow-wrap: break-word;
 }
 
 .cast-card {
