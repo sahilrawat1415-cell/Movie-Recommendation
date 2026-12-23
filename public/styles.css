@@ -1342,11 +1342,26 @@ a:hover {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 11px;
+  padding: 6px 12px;
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   font-size: 0.8rem;
+  color: var(--text);
+  text-decoration: none;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
+}
+
+.provider-badge.is-link:hover {
+  background: var(--surface-3);
+  border-color: rgba(255, 255, 255, 0.28);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+.provider-arrow {
+  color: var(--muted);
+  font-size: 0.72rem;
 }
 
 .provider-badge img {

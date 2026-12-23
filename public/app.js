@@ -154,11 +154,51 @@ async function apiFetch(url, options = {}) {
   return reqPromise;
 }
 
+function detectUserRegion() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (tz.startsWith("Asia/Kolkata") || tz.startsWith("Asia/Calcutta")) return "IN";
+    const loc = (navigator.language || "").split("-")[1];
+    if (loc && /^[A-Za-z]{2}$/.test(loc)) return loc.toUpperCase();
+  } catch {
+    // ignore
+  }
+  return "US";
+}
+
+function getProviderUrl(providerName, movieTitle, fallbackLink, region) {
+  const name = String(providerName || "").toLowerCase();
+  const q = encodeURIComponent(movieTitle || "");
+  if (name.includes("netflix")) return `https://www.netflix.com/search?q=${q}`;
+  if (name.includes("prime video") || name.includes("amazon")) {
+    return region === "IN"
+      ? `https://www.primevideo.com/search/ref=atv_nb_sr?phrase=${q}`
+      : `https://www.amazon.com/s?k=${q}&i=instant-video`;
+  }
+  if (name.includes("hotstar")) return `https://www.hotstar.com/in/explore?search_query=${q}`;
+  if (name.includes("disney")) return region === "IN" ? `https://www.hotstar.com/in/explore?search_query=${q}` : "https://www.disneyplus.com/";
+  if (name.includes("apple tv")) return `https://tv.apple.com/search?term=${q}`;
+  if (name.includes("google play")) return `https://play.google.com/store/search?q=${q}&c=movies`;
+  if (name.includes("youtube")) return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${movieTitle} full movie`)}`;
+  if (name.includes("hulu")) return `https://www.hulu.com/search?q=${q}`;
+  if (name.includes("max") || name.includes("hbo")) return `https://play.max.com/search/result?q=${q}`;
+  if (name.includes("paramount")) return `https://www.paramountplus.com/search/?q=${q}`;
+  if (name.includes("peacock")) return `https://www.peacocktv.com/watch/search?q=${q}`;
+  if (name.includes("fandango") || name.includes("vudu")) return `https://www.vudu.com/content/movies/search?searchString=${q}`;
+  if (name.includes("sonyliv")) return `https://www.sonyliv.com/search?q=${q}`;
+  if (name.includes("zee5")) return `https://www.zee5.com/search?q=${q}`;
+  if (name.includes("mubi")) return `https://mubi.com/en/search/films?query=${q}`;
+  if (name.includes("crunchyroll")) return `https://www.crunchyroll.com/search?q=${q}`;
+  return fallbackLink || null;
+}
+
+const USER_REGION = detectUserRegion();
+
 function prefetchMovie(tmdbId) {
   const id = Number(tmdbId);
   if (!id || prefetchedIds.has(id)) return;
   prefetchedIds.add(id);
-  apiFetch(`/api/movie/${id}`).catch(() => {});
+  apiFetch(`/api/movie/${id}?region=${USER_REGION}`).catch(() => {});
   apiFetch(`/api/recommend/similar?tmdb_id=${id}&top_n=12&quality_weight=${state.detailQuality}`).catch(() => {});
 }
 
@@ -995,7 +1035,7 @@ async function openMovieDetails(tmdbId) {
   ).catch((err) => ({ _error: err.message }));
 
   try {
-    const d = await apiFetch(`/api/movie/${id}`);
+    const d = await apiFetch(`/api/movie/${id}?region=${USER_REGION}`);
     clear(body);
 
     const genres = (d.genres || []).map((g) => g.name).filter(Boolean);
@@ -1141,25 +1181,54 @@ async function openMovieDetails(tmdbId) {
       el("div", { class: "detail-actions" }, actions)
     );
 
-    // Watch providers
+    // Watch providers (clickable links to each platform + full watch page)
     const prov = d.watch_providers;
-    if (prov && ((prov.flatrate && prov.flatrate.length) || (prov.rent && prov.rent.length))) {
+    if (prov && ((prov.flatrate && prov.flatrate.length) || (prov.rent && prov.rent.length) || (prov.buy && prov.buy.length))) {
       const pRow = el("div", { class: "provider-row" });
-      for (const p of [...(prov.flatrate || []), ...(prov.rent || [])].slice(0, 8)) {
+      const seenProv = new Set();
+      for (const p of [...(prov.flatrate || []), ...(prov.rent || []), ...(prov.buy || [])]) {
+        const key = String(p.name || "").toLowerCase();
+        if (!key || seenProv.has(key)) continue;
+        seenProv.add(key);
+        const href = getProviderUrl(p.name, d.title, prov.link, prov.region);
+        const inner = [
+          p.logo_url ? el("img", { src: p.logo_url, alt: "" }) : null,
+          el("span", {}, p.name),
+          href ? el("span", { class: "provider-arrow", "aria-hidden": "true" }, "↗") : null,
+        ];
         pRow.appendChild(
-          el(
-            "span",
-            { class: "provider-badge" },
-            p.logo_url ? el("img", { src: p.logo_url, alt: "" }) : null,
-            p.name
-          )
+          href
+            ? el(
+                "a",
+                {
+                  class: "provider-badge is-link",
+                  href,
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  title: `Open ${d.title} on ${p.name}`,
+                },
+                inner
+              )
+            : el("span", { class: "provider-badge" }, inner)
         );
+        if (seenProv.size >= 8) break;
       }
       content.appendChild(
         el(
           "div",
           { class: "detail-section" },
-          el("div", { class: "detail-section-head" }, el("h3", {}, `Where to Watch (${prov.region})`)),
+          el(
+            "div",
+            { class: "detail-section-head" },
+            el("h3", {}, `Where to Watch (${prov.region})`),
+            prov.link
+              ? el(
+                  "a",
+                  { class: "ghost-btn", href: prov.link, target: "_blank", rel: "noopener noreferrer", style: "font-size:0.8rem" },
+                  "All options ↗"
+                )
+              : null
+          ),
           pRow
         )
       );
