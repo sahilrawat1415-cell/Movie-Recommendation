@@ -673,11 +673,13 @@ a:hover {
 
 .badge-dark,
 .badge-match,
-.badge-franchise {
-  padding: 3px 7px;
+.badge-franchise,
+.badge-live {
+  padding: 3px 8px;
   border-radius: 6px;
   font-size: 0.72rem;
   font-weight: 750;
+  letter-spacing: 0.02em;
   backdrop-filter: blur(8px);
 }
 
@@ -697,8 +699,10 @@ a:hover {
 }
 
 .badge-live {
-  background: rgba(14, 165, 233, 0.9);
-  color: #04131c;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0b0f;
+  text-transform: uppercase;
+  font-size: 0.66rem;
 }
 
 .source-banner {
