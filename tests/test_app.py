@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -113,6 +114,25 @@ class TestFastAPIRoutes(unittest.TestCase):
         surprise = self.client.get("/api/surprise?min_rating=7.5")
         self.assertEqual(surprise.status_code, 200)
         self.assertIn("tmdb_id", surprise.json())
+
+    @patch.object(main, "TMDB_API_KEY", "test")
+    @patch.object(main, "tmdb_get")
+    def test_browse_category_sort(self, tmdb_get) -> None:
+        tmdb_get.return_value = {"results": [{"id": 1, "title": "Movie"}]}
+        for preset, sort_by, expected in [
+            ("top_rated", None, "vote_average.desc"),
+            ("hidden_gems", None, "vote_average.desc"),
+            ("blockbusters", None, "revenue.desc"),
+            ("newest", None, "primary_release_date.desc"),
+            ("blockbusters", "votes", "vote_count.desc"),
+        ]:
+            with self.subTest(preset=preset, sort_by=sort_by):
+                params = {"preset": preset, "limit": 1}
+                if sort_by:
+                    params["sort_by"] = sort_by
+                result = self.client.get("/api/browse", params=params)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(tmdb_get.await_args.args[1]["sort_by"], expected)
 
     def test_recommend_and_compare_routes(self) -> None:
         sim = self.client.get("/api/recommend/similar?tmdb_id=155&top_n=6")

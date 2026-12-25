@@ -33,8 +33,8 @@ flowchart TB
 
 | Layer | File(s) | Responsibility |
 | --- | --- | --- |
-| **Presentation** | `public/index.html`, `public/styles.css`, `public/app.js`, `public/favicon.svg` | Minimal obsidian responsive SPA using XSS-safe DOM builders (`createElement` / `textContent`). Implements instant `localStorage` hero paint, 5-min GET cache, request deduplication, hover prefetch (`80 ms`), idle category warming, and broken-poster auto-healing. |
-| **Edge & Hosting** | `vercel.json`, `pyproject.toml`, `.vercelignore` | Routes static files from `public/` straight to Vercel CDN (`immutable` 1 yr with `?v=4.5`). Runs `main:app` in `bom1` (Mumbai) with `maxDuration: 30s` and excludes raw CSV/notebooks/tests from the function bundle. |
+| **Presentation** | `public/index.html`, `public/styles.css`, `public/app.js`, `public/favicon.svg` | Responsive movie browser with keyboard search, a featured carousel, on-demand categories, and a local watchlist. Press `/` to search, use the arrow keys to highlight a movie, and press Enter to open it. Enter without a selection shows all matches. |
+| **Edge & Hosting** | `vercel.json`, `pyproject.toml`, `.vercelignore` | Routes static files from `public/` straight to Vercel CDN (`immutable` 1 yr with `?v=5.0`). Runs `main:app` in `bom1` (Mumbai) with `maxDuration: 30s` and excludes raw CSV/notebooks/tests from the function bundle. |
 | **API Gateway** | `main.py` | FastAPI v4.0 service with security headers, Edge `Cache-Control` policies, loop-safe pooled `httpx.AsyncClient` (`timeout=6s/3s`, `max_keepalive=20`, 1 retry on transient resets), bounded `TTLCache(512, 900s)`, parallel TMDB fan-out, and legacy compatibility routes. |
 | **ML Engine** | `engine.py` | Zero `pandas`/`scipy`/`sklearn`/`pickle` runtime engine. Lazy-loads catalog metadata independently of the sparse TF-IDF index, keeps `float16` arrays in RAM, computes pure-NumPy CSC cosine similarity in **~1–11 ms**, and vectorizes live post-2017 TMDB releases on the fly. |
 | **Offline Build** | `scripts/build_artifacts.py`, `movies_metadata.csv` | Cleans, deduplicates by `tmdb_id` (`vote_count DESC, popularity DESC`), builds weighted multi-field TF-IDF blocks, computes Bayesian weighted ratings, and exports version-independent `.json.gz` / `.npz` artifacts. |
@@ -116,7 +116,7 @@ hybrid     = (1 - w_q) * cosine_sim + w_q * WR_norm + franchise_boost
 
 ## Caching & Performance Strategy
 
-1. **Browser Layer**: `localStorage` caches the latest Trending/Hero feed for `0 ms` instant paint; 5-min in-memory GET cache + inflight request deduplication; `80 ms` debounced hover prefetch for movie details & recommendations; `requestIdleCallback` warms secondary category tabs; `1-year immutable` cache on `?v=4.5` CSS/JS/SVG.
+1. The **browser** shows the last Trending feed from `localStorage` while refreshing it. It reuses GET responses for five minutes and shares in-flight requests. Hovering for 300 ms preloads movie details unless data saving is enabled. Opening a movie loads recommendations in parallel with details. Loading more movies appends cards without rebuilding earlier results.
 2. **Edge CDN Layer (`bom1` Mumbai)**: `Cache-Control` with `s-maxage` + `stale-while-revalidate` serves repeat API reads in **~104–153 ms** without invoking Python or TMDB.
 3. **Function Layer**: Lazy catalog vs. index loading, `float16` sparse matrices in RAM, pooled loop-safe `httpx.AsyncClient`, bounded `TTLCache(512, 900s)`, parallel `asyncio.gather` calls, and skipping the 45k catalog scan when TMDB already fills search results.
 

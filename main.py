@@ -889,10 +889,10 @@ async def browse(
             "revenue": "revenue.desc",
         }
         chosen_sort = sort_by or (
-            "vote_average.desc" if preset in {"top_rated", "hidden_gems"}
-            else "revenue.desc" if preset == "blockbusters"
-            else "primary_release_date.desc" if preset in {"newest", "upcoming", "now_playing"}
-            else "popularity.desc"
+            "rating" if preset in {"top_rated", "hidden_gems"}
+            else "revenue" if preset == "blockbusters"
+            else "newest" if preset in {"newest", "upcoming", "now_playing"}
+            else "popularity"
         )
         page = (offset // 20) + 1
         params: dict[str, Any] = {

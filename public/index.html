@@ -8,7 +8,7 @@
       name="description"
       content="Discover your next favorite movie on MovieFlix — browse new releases, search by mood, blend movies you love, watch trailers, and build your watchlist."
     />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5.0" />
     <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
     <link rel="dns-prefetch" href="https://image.tmdb.org" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -17,27 +17,27 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
       rel="stylesheet"
     />
-    <link rel="preload" as="style" href="/styles.css?v=4.6" />
-    <link rel="modulepreload" href="/app.js?v=4.6" />
-    <link rel="stylesheet" href="/styles.css?v=4.6" />
+    <link rel="preload" as="style" href="/styles.css?v=5.0" />
+    <link rel="modulepreload" href="/app.js?v=5.0" />
+    <link rel="stylesheet" href="/styles.css?v=5.0" />
   </head>
   <body>
     <!-- TOP NAVBAR -->
     <header class="topbar" id="topbar">
       <div class="topbar-inner">
         <a href="#discover" class="brand" id="brandHome" aria-label="MovieFlix Home">
-          <span class="brand-mark">M</span>
-          <span class="brand-word">MOVIE<span>FLIX</span></span>
+          <img src="/favicon.svg?v=5.0" width="34" height="34" alt="" />
+          <span class="brand-word">Movie<span>Flix</span></span>
         </a>
 
         <nav class="nav-tabs" aria-label="Primary navigation">
-          <button class="nav-tab is-active" data-tab="discover" type="button">Discover</button>
+          <button class="nav-tab is-active" aria-current="page" data-tab="discover" type="button">Discover</button>
           <button class="nav-tab" data-tab="mood" type="button">Mood Search</button>
           <button class="nav-tab" data-tab="mixer" type="button">Movie Mixer</button>
           <button class="nav-tab" data-tab="watchlist" type="button">
             My List <span class="tab-badge" id="listBadge" hidden>0</span>
           </button>
-          <button class="nav-tab" data-tab="insights" type="button">Explore Stats</button>
+          <button class="nav-tab" data-tab="insights" type="button">Stats</button>
         </nav>
 
         <div class="topbar-actions">
@@ -51,8 +51,9 @@
               type="search"
               placeholder="Search movies…"
               autocomplete="off"
-              aria-label="Search movies"
+              aria-label="Search movies" enterkeyhint="search"
             />
+            <kbd aria-hidden="true">/</kbd>
             <button id="clearSearchBtn" class="icon-clear" type="button" aria-label="Clear search" hidden>×</button>
             <div id="searchDropdown" class="search-dropdown" role="listbox" hidden></div>
           </div>
@@ -61,11 +62,11 @@
             Compare <span id="compareCount">0</span>
           </button>
 
-          <button id="surpriseBtn" class="accent-btn" type="button" title="Pick a random acclaimed gem">
+          <button id="surpriseBtn" class="pill-btn" aria-label="Surprise me" type="button" title="Pick a random acclaimed gem">
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+              <path d="M3 6h2c6 0 7 12 13 12h3m-4-4 4 4-4 4M3 18h2q2.5 0 4.5-3.2M14.5 9Q16 6 18 6h3m-4-4 4 4-4 4" />
             </svg>
-            <span>Surprise Me</span>
+            <span>Surprise me</span>
           </button>
         </div>
       </div>
@@ -75,117 +76,125 @@
     <main class="container">
       <!-- ==================== DISCOVER VIEW ==================== -->
       <section id="view-discover" class="view is-active">
-        <div id="heroSlot" class="hero-skeleton" aria-live="polite"></div>
-
-        <!-- Personalized shelf (shown when user has liked movies) -->
-        <section id="forYouSection" class="shelf" hidden>
-          <div class="shelf-head">
-            <div>
-              <h2 class="section-title">Because You Liked</h2>
-              <p class="section-sub" id="forYouSubtitle">Picked based on movies you’ve liked</p>
+        <div id="discovery">
+          <section id="heroSlot" class="hero-skeleton" aria-label="Featured movies">
+            <div id="heroSlide" aria-live="polite" aria-atomic="true"></div>
+            <div class="hero-controls" hidden>
+              <div id="heroDots"></div>
+              <button id="prevHero" type="button" aria-label="Previous featured movie">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+              </button>
+              <button id="nextHero" type="button" aria-label="Next featured movie">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
             </div>
-            <button id="forYouRefreshBtn" class="ghost-btn" type="button">Shuffle View</button>
-          </div>
-          <div id="forYouGrid" class="movie-grid"></div>
-        </section>
+          </section>
 
+          <!-- Category chips + Filter toggle -->
+          <div class="controls-bar">
+            <div class="chip-row" id="categoryChips" role="group" aria-label="Movie categories">
+              <button class="chip is-active" data-cat="trending" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 8-8 4 4 8-9m-7 0h7v7"/></svg>Trending</button>
+              <button class="chip" data-cat="popular" type="button">Popular</button>
+              <button class="chip" data-cat="top_rated" type="button">Top Rated</button>
+              <button class="chip" data-cat="now_playing" type="button">Now Playing</button>
+              <button class="chip" data-cat="upcoming" type="button">Upcoming</button>
+              <button class="chip" data-cat="hidden_gems" type="button">Hidden Gems</button>
+              <button class="chip" data-cat="classics" type="button">Classics</button>
+              <button class="chip" data-cat="blockbusters" type="button">Blockbusters</button>
+            </div>
+
+            <select id="categorySelect" aria-label="Movie category"></select>
+            <button id="toggleFiltersBtn" aria-controls="filtersPanel" class="pill-btn" type="button" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0" />
+              </svg>
+              Filters <span id="filterCount" hidden></span>
+            </button>
+          </div>
+
+          <!-- Advanced Filters Drawer -->
+          <div id="filtersPanel" class="filters-panel" hidden>
+            <div class="filter-group">
+              <label for="filterGenre">Genre</label>
+              <select id="filterGenre"><option value="">All Genres</option></select>
+            </div>
+            <div class="filter-group">
+              <label for="filterLanguage">Language</label>
+              <select id="filterLanguage"><option value="">All Languages</option></select>
+            </div>
+            <div class="filter-group">
+              <label for="filterDecade">Era / Decade</label>
+              <select id="filterDecade">
+                <option value="">Any Era</option>
+                <option value="2020-2026">2020s (New Releases)</option>
+                <option value="2010-2019">2010s</option>
+                <option value="2000-2009">2000s</option>
+                <option value="1990-1999">1990s</option>
+                <option value="1980-1989">1980s</option>
+                <option value="1970-1979">1970s</option>
+                <option value="1920-1969">Classic (Pre-1970)</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label for="filterMinRating">Min Rating: <strong id="filterMinRatingVal">0.0</strong></label>
+              <input id="filterMinRating" type="range" min="0" max="8.5" step="0.5" value="0" />
+            </div>
+            <div class="filter-group">
+              <label for="filterRuntime">Max Runtime</label>
+              <select id="filterRuntime">
+                <option value="">Any Length</option>
+                <option value="95">Under 95 min</option>
+                <option value="120">Under 2 hrs</option>
+                <option value="150">Under 2.5 hrs</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label for="filterSort">Sort By</label>
+              <select id="filterSort">
+                <option value="">Category Default</option>
+                <option value="weighted">Highest Rated</option>
+                <option value="popularity">Popularity</option>
+                <option value="rating">Raw Rating</option>
+                <option value="votes">Most Voted</option>
+                <option value="newest">Newest First</option>
+                <option value="revenue">Highest Grossing</option>
+              </select>
+            </div>
+            <div class="filter-actions">
+              <button id="applyFiltersBtn" class="accent-btn" type="button">Apply</button>
+              <button id="resetFiltersBtn" class="ghost-btn" type="button">Reset</button>
+            </div>
+          </div>
+
+          <h2 id="feedTitle" class="sr-only">Trending Today</h2>
+          <p class="section-sub" id="feedMeta" role="status"></p>
+          <div id="feedGrid" class="movie-grid"></div>
+          <div class="load-more-wrap">
+            <button id="loadMoreBtn" class="pill-btn" type="button" hidden>Load More Movies</button>
+          </div>
+          <section id="forYouSection" class="shelf" hidden>
+            <div class="shelf-head">
+              <div>
+                <h2 class="section-title">For you</h2>
+                <p class="section-sub" id="forYouSubtitle">Picked based on movies you’ve liked</p>
+              </div>
+              <button id="forYouRefreshBtn" class="ghost-btn" type="button">Shuffle</button>
+            </div>
+            <div id="forYouGrid" class="movie-grid"></div>
+          </section>
+        </div>
         <!-- Search Results banner (shown only while searching) -->
         <section id="searchResultsSection" class="shelf" hidden>
           <div class="shelf-head">
             <div>
               <h2 class="section-title" id="searchResultsTitle">Search Results</h2>
-              <p class="section-sub" id="searchResultsMeta"></p>
+              <p class="section-sub" id="searchResultsMeta" role="status"></p>
             </div>
             <button id="exitSearchBtn" class="ghost-btn" type="button">Clear Search</button>
           </div>
           <div id="searchResultsGrid" class="movie-grid"></div>
         </section>
 
-        <!-- Category chips + Filter toggle -->
-        <div class="controls-bar">
-          <div class="chip-row" id="categoryChips" role="tablist" aria-label="Movie categories">
-            <button class="chip is-active" data-cat="trending" type="button">Trending</button>
-            <button class="chip" data-cat="popular" type="button">Popular</button>
-            <button class="chip" data-cat="top_rated" type="button">Top Rated</button>
-            <button class="chip" data-cat="now_playing" type="button">Now Playing</button>
-            <button class="chip" data-cat="upcoming" type="button">Upcoming</button>
-            <button class="chip" data-cat="hidden_gems" type="button">Hidden Gems</button>
-            <button class="chip" data-cat="classics" type="button">Classics</button>
-            <button class="chip" data-cat="blockbusters" type="button">Blockbusters</button>
-          </div>
-
-          <button id="toggleFiltersBtn" class="pill-btn" type="button" aria-expanded="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h16M7 12h10M10 18h4" />
-            </svg>
-            Filters
-          </button>
-        </div>
-
-        <!-- Advanced Filters Drawer -->
-        <div id="filtersPanel" class="filters-panel" hidden>
-          <div class="filter-group">
-            <label for="filterGenre">Genre</label>
-            <select id="filterGenre"><option value="">All Genres</option></select>
-          </div>
-          <div class="filter-group">
-            <label for="filterLanguage">Language</label>
-            <select id="filterLanguage"><option value="">All Languages</option></select>
-          </div>
-          <div class="filter-group">
-            <label for="filterDecade">Era / Decade</label>
-            <select id="filterDecade">
-              <option value="">Any Era</option>
-              <option value="2020-2026">2020s (New Releases)</option>
-              <option value="2010-2019">2010s</option>
-              <option value="2000-2009">2000s</option>
-              <option value="1990-1999">1990s</option>
-              <option value="1980-1989">1980s</option>
-              <option value="1970-1979">1970s</option>
-              <option value="1920-1969">Classic (Pre-1970)</option>
-            </select>
-          </div>
-          <div class="filter-group">
-            <label for="filterMinRating">Min Rating: <strong id="filterMinRatingVal">0.0</strong></label>
-            <input id="filterMinRating" type="range" min="0" max="8.5" step="0.5" value="0" />
-          </div>
-          <div class="filter-group">
-            <label for="filterRuntime">Max Runtime</label>
-            <select id="filterRuntime">
-              <option value="">Any Length</option>
-              <option value="95">Under 95 min</option>
-              <option value="120">Under 2 hrs</option>
-              <option value="150">Under 2.5 hrs</option>
-            </select>
-          </div>
-          <div class="filter-group">
-            <label for="filterSort">Sort By</label>
-            <select id="filterSort">
-              <option value="">Category Default</option>
-              <option value="weighted">Highest Rated</option>
-              <option value="popularity">Popularity</option>
-              <option value="rating">Raw Rating</option>
-              <option value="votes">Most Voted</option>
-              <option value="newest">Newest First</option>
-              <option value="revenue">Highest Grossing</option>
-            </select>
-          </div>
-          <div class="filter-actions">
-            <button id="applyFiltersBtn" class="accent-btn" type="button">Apply</button>
-            <button id="resetFiltersBtn" class="ghost-btn" type="button">Reset</button>
-          </div>
-        </div>
-
-        <div class="shelf-head">
-          <div>
-            <h2 class="section-title" id="feedTitle">Trending Today</h2>
-            <p class="section-sub" id="feedMeta"></p>
-          </div>
-        </div>
-        <div id="feedGrid" class="movie-grid"></div>
-        <div class="load-more-wrap">
-          <button id="loadMoreBtn" class="pill-btn" type="button" hidden>Load More Movies</button>
-        </div>
       </section>
 
       <!-- ==================== MOOD SEARCH VIEW ==================== -->
@@ -198,7 +207,7 @@
           </p>
           <form id="moodForm" class="mood-form">
             <input
-              id="moodInput"
+              id="moodInput" aria-label="Describe your mood or a story"
               type="text"
               placeholder='e.g. "time travel adventure in space" or "smart heist with twists"'
               required
@@ -212,9 +221,9 @@
           <div class="inline-controls">
             <label class="slider-label" for="moodQuality">
               <span>Closer Vibe</span>
-              <input id="moodQuality" type="range" min="0" max="0.5" step="0.05" value="0.24" />
+              <input id="moodQuality" type="range" min="0" max="0.5" step="0.05" value="0.25" />
               <span>Critics’ Picks</span>
-              <strong id="moodQualityVal">24%</strong>
+              <strong id="moodQualityVal">25%</strong>
             </label>
             <label class="mini-select">
               Min Rating
@@ -228,7 +237,7 @@
           </div>
         </div>
 
-        <div id="moodMeta" class="matched-terms"></div>
+        <div id="moodMeta" role="status" class="matched-terms"></div>
         <div id="moodGrid" class="movie-grid"></div>
       </section>
 
@@ -236,16 +245,16 @@
       <section id="view-mixer" class="view" hidden>
         <div class="panel-hero">
           <span class="kicker">Movie Mixer</span>
-          <h1>Blend 2 to 4 movies into something new</h1>
+          <h1>Which movies do you love?</h1>
           <p>
-            Pick a few favorites and we’ll find movies that capture the best of both worlds.
+            Choose up to four favorites to find movies they have in common.
           </p>
 
           <div class="mixer-search-wrap">
             <input
-              id="mixerSearch"
+              id="mixerSearch" aria-label="Add a movie to the mix"
               type="search"
-              placeholder="Add a movie (e.g. Dune: Part Two, Interstellar, Arrival)…"
+              placeholder="Search for a movie to add…"
               autocomplete="off"
             />
             <div id="mixerDropdown" class="search-dropdown" hidden></div>
@@ -264,16 +273,16 @@
           <div class="inline-controls">
             <label class="slider-label" for="mixerQuality">
               <span>Closer Blend</span>
-              <input id="mixerQuality" type="range" min="0" max="0.5" step="0.05" value="0.18" />
+              <input id="mixerQuality" type="range" min="0" max="0.5" step="0.05" value="0.20" />
               <span>Top Rated</span>
-              <strong id="mixerQualityVal">18%</strong>
+              <strong id="mixerQualityVal">20%</strong>
             </label>
-            <button id="runMixBtn" class="accent-btn" type="button">Blend Movies</button>
+            <button id="runMixBtn" disabled class="accent-btn" type="button">Blend Movies</button>
             <button id="clearMixBtn" class="ghost-btn" type="button">Clear</button>
           </div>
         </div>
 
-        <div id="mixerMeta" class="section-sub"></div>
+        <div id="mixerMeta" role="status" class="section-sub"></div>
         <div id="mixerGrid" class="movie-grid"></div>
       </section>
 
@@ -288,12 +297,12 @@
             <button id="exportListBtn" class="pill-btn" type="button">Save Backup</button>
             <label class="pill-btn file-btn">
               Restore List
-              <input id="importListInput" type="file" accept="application/json" hidden />
+              <input id="importListInput" type="file" accept="application/json" class="sr-only" />
             </label>
           </div>
         </div>
 
-        <div class="chip-row" id="listSubTabs">
+        <div class="chip-row" id="listSubTabs" role="group" aria-label="My list">
           <button class="chip is-active" data-list-tab="watchlist" type="button">Watchlist (<span id="wlCount">0</span>)</button>
           <button class="chip" data-list-tab="liked" type="button">Liked Movies (<span id="lkCount">0</span>)</button>
         </div>
@@ -380,6 +389,6 @@
     <!-- TOASTS -->
     <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=4.6"></script>
+    <script type="module" src="/app.js?v=5.0"></script>
   </body>
 </html>

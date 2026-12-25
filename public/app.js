@@ -3,7 +3,7 @@
 const STORAGE_KEY = "movieflix_library_v1";
 const HOME_CACHE_KEY = "movieflix_home_cache_v1";
 const inflightRequests = new Map();
-const prefetchedIds = new Set();
+const byId = (id) => document.getElementById(id);
 
 const LANG_NAMES = {
   en: "English", fr: "French", it: "Italian", ja: "Japanese",
@@ -28,11 +28,9 @@ const state = {
   filtersActive: false,
   filters: { genre: "", language: "", decade: "", minRating: 0, maxRuntime: "", sortBy: "" },
   browseOffset: 0,
-  browseTotal: 0,
-  browseItems: [],
-  meta: null,
+  featured: [],
+  slide: 0,
   statsLoaded: false,
-  heroMovie: null,
   listSubTab: "watchlist",
   watchlist: [],
   liked: [],
@@ -74,7 +72,7 @@ function clear(node) {
 }
 
 function toast(message) {
-  const stack = document.getElementById("toastStack");
+  const stack = byId("toastStack");
   const item = el("div", { class: "toast" }, message);
   stack.appendChild(item);
   setTimeout(() => item.remove(), 2800);
@@ -97,14 +95,6 @@ function formatRuntime(mins) {
 function langLabel(code) {
   if (!code) return "";
   return LANG_NAMES[code] || code.toUpperCase();
-}
-
-function debounce(fn, delay = 220) {
-  let timer;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), delay);
-  };
 }
 
 // ============================================================
@@ -194,24 +184,9 @@ function getProviderUrl(providerName, movieTitle, fallbackLink, region) {
 
 const USER_REGION = detectUserRegion();
 
-function prefetchMovie(tmdbId) {
-  const id = Number(tmdbId);
-  if (!id || prefetchedIds.has(id)) return;
-  prefetchedIds.add(id);
-  apiFetch(`/api/movie/${id}?region=${USER_REGION}`).catch(() => {});
-  apiFetch(`/api/recommend/similar?tmdb_id=${id}&top_n=12&quality_weight=${state.detailQuality}`).catch(() => {});
-}
-
-function warmSecondaryCategories() {
-  const run = () => {
-    for (const cat of ["popular", "top_rated", "now_playing", "upcoming"]) {
-      apiFetch(`/api/home?category=${cat}&limit=20`).catch(() => {});
-    }
-  };
-  if ("requestIdleCallback" in window) {
-    window.requestIdleCallback(run, { timeout: 2000 });
-  } else {
-    setTimeout(run, 1200);
+function prefetchMovie(id) {
+  if (!navigator.connection?.saveData) {
+    apiFetch(`/api/movie/${id}?region=${USER_REGION}`).catch(() => {});
   }
 }
 
@@ -221,7 +196,7 @@ function createPosterImg(url, tmdbId, title, { className = "", size = "w342", fa
   }
   const img = el("img", {
     class: className || undefined,
-    src: url,
+    src: url.replace("/t/p/w500/", `/t/p/${size}/`),
     alt: `${title} poster`,
     loading: "lazy",
     decoding: "async",
@@ -253,12 +228,13 @@ function loadLibrary() {
   updateLibraryBadges();
 }
 
-function saveLibrary() {
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({ watchlist: state.watchlist, liked: state.liked })
-  );
-  updateLibraryBadges();
+function saveLibrary(changedId) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ watchlist: state.watchlist, liked: state.liked }));
+  } catch {
+    toast("Storage is full or unavailable. Changes will last for this session only.");
+  }
+  updateLibraryBadges(changedId);
 }
 
 function slimMovie(movie) {
@@ -296,7 +272,7 @@ function toggleWatchlist(movie) {
     state.watchlist.unshift(slimMovie(movie));
     toast(`Saved "${movie.title}" to Watchlist`);
   }
-  saveLibrary();
+  saveLibrary(id);
   if (state.activeTab === "watchlist") renderWatchlist();
 }
 
@@ -307,9 +283,9 @@ function toggleLiked(movie) {
     toast(`Removed like for "${movie.title}"`);
   } else {
     state.liked.unshift(slimMovie(movie));
-    toast(`Liked "${movie.title}" — updating For You picks`);
+    toast(`Liked "${movie.title}". See For you below the Discover results.`);
   }
-  saveLibrary();
+  saveLibrary(id);
   refreshForYouShelf();
   if (state.activeTab === "watchlist") renderWatchlist();
 }
@@ -326,19 +302,21 @@ function toggleCompare(movie) {
     state.compare.push(slimMovie(movie));
     toast(`Added "${movie.title}" to Compare (${state.compare.length}/3)`);
   }
-  updateLibraryBadges();
+  updateLibraryBadges(id);
 }
 
-function updateLibraryBadges() {
-  const total = state.watchlist.length + state.liked.length;
-  const badge = document.getElementById("listBadge");
+function updateLibraryBadges(changedId) {
+  const total = new Set([...state.watchlist, ...state.liked].map(m => m.tmdb_id)).size;
+  const selector = changedId ? `[data-action][data-id="${changedId}"]` : "[data-action]";
+  document.querySelectorAll(selector).forEach(syncMovieAction);
+  const badge = byId("listBadge");
   badge.textContent = String(total);
   badge.hidden = total === 0;
-  document.getElementById("wlCount").textContent = String(state.watchlist.length);
-  document.getElementById("lkCount").textContent = String(state.liked.length);
+  byId("wlCount").textContent = String(state.watchlist.length);
+  byId("lkCount").textContent = String(state.liked.length);
 
-  const cmpBtn = document.getElementById("compareBtn");
-  document.getElementById("compareCount").textContent = String(state.compare.length);
+  const cmpBtn = byId("compareBtn");
+  byId("compareCount").textContent = String(state.compare.length);
   cmpBtn.hidden = state.compare.length === 0;
 }
 
@@ -352,205 +330,180 @@ function renderSkeletons(container, count = 12) {
   }
 }
 
+const paths = {
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v5M12 7.5v.1",
+  like: "M20.6 5.8a5.5 5.5 0 0 0-7.8 0l-.8.8-.8-.8a5.5 5.5 0 0 0-7.8 7.8L12 22l8.6-8.4a5.5 5.5 0 0 0 0-7.8Z",
+  watchlist: "M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5Z",
+  compare: "M3 7h17l-4-4m5 14H4l4 4",
+  star: "m12 2 3 6.4 7 1-5 5 1.2 7L12 18l-6.2 3.4L7 14.4l-5-5 7-1Z",
+};
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("icon-" + name);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+const movieActions = {
+  watchlist: { toggle: toggleWatchlist, has: isInWatchlist, labels: ["My List", "Saved"], hints: ["Save to My List", "Remove from My List"] },
+  like: { toggle: toggleLiked, has: isLiked, labels: ["Like", "Liked"], hints: ["Like for recommendations", "Unlike"] },
+  compare: { toggle: toggleCompare, has: isInCompare, labels: ["Compare", "Selected"], hints: ["Compare", "Remove from comparison"] },
+};
+
+function syncMovieAction(button) {
+  const { action, id } = button.dataset;
+  const { has, labels, hints } = movieActions[action];
+  const active = has(id);
+  if (button.getAttribute("aria-pressed") === String(active)) return;
+  button.setAttribute("aria-pressed", String(active));
+  button.title = hints[Number(active)];
+  button.setAttribute("aria-label", button.title);
+  const label = button.querySelector("span");
+  if (label) label.textContent = labels[Number(active)];
+}
+
+function movieAction(movie, action, compact = false) {
+  const button = el("button", {
+    class: compact ? "quick-btn" : "pill-btn",
+    type: "button",
+    dataset: { action, id: movie.tmdb_id },
+    onclick: () => movieActions[action].toggle(movie),
+  }, icon(action), compact ? null : el("span"));
+  syncMovieAction(button);
+  return button;
+}
+
+function movieYear(movie) {
+  return movie.year || movie.release_date?.slice(0, 4);
+}
+
+function movieGenres(movie, limit) {
+  return (movie.genres || []).map(g => typeof g === "string" ? g : g.name).filter(Boolean).slice(0, limit).join(", ");
+}
+
+function ratingBadge(movie) {
+  return movie.vote_average > 0
+    ? el("span", { class: "rating-pill" }, icon("star"), Number(movie.vote_average).toFixed(1))
+    : null;
+}
+
 function createMovieCard(movie) {
   const id = Number(movie.tmdb_id);
-  const year = movie.year || (movie.release_date ? movie.release_date.slice(0, 4) : "");
-  const rating = movie.vote_average ? Number(movie.vote_average).toFixed(1) : null;
-  const genresText = Array.isArray(movie.genres)
-    ? movie.genres
-        .map((g) => (typeof g === "string" ? g : g.name))
-        .filter(Boolean)
-        .slice(0, 2)
-        .join(" · ")
-    : "";
-
-  const posterContent = createPosterImg(movie.poster_url, id, movie.title, { size: "w342" });
-
-  const leftBadge = movie.same_franchise
-    ? el("span", { class: "badge-franchise" }, "Same Series")
-    : movie.match_percent
-      ? el("span", { class: "badge-match" }, `${movie.match_percent}% match`)
-      : null;
-
-  const rightBadge = rating ? el("span", { class: "badge-dark" }, `★ ${rating}`) : null;
-
-  const likeBtn = el(
-    "button",
-    {
-      class: `quick-btn ${isLiked(id) ? "is-active" : ""}`,
-      type: "button",
-      title: isLiked(id) ? "Unlike" : "Like for recommendations",
-      "aria-label": isLiked(id) ? "Unlike movie" : "Like movie",
-      onclick: (e) => {
-        e.stopPropagation();
-        toggleLiked(movie);
-        likeBtn.classList.toggle("is-active", isLiked(id));
-      },
-    },
-    "♥"
-  );
-
-  const wlBtn = el(
-    "button",
-    {
-      class: `quick-btn ${isInWatchlist(id) ? "is-active" : ""}`,
-      type: "button",
-      title: isInWatchlist(id) ? "Remove from Watchlist" : "Add to Watchlist",
-      "aria-label": isInWatchlist(id) ? "Remove from watchlist" : "Add to watchlist",
-      onclick: (e) => {
-        e.stopPropagation();
-        toggleWatchlist(movie);
-        wlBtn.classList.toggle("is-active", isInWatchlist(id));
-      },
-    },
-    isInWatchlist(id) ? "✓" : "+"
-  );
-
-  const cmpBtn = el(
-    "button",
-    {
-      class: `quick-btn ${isInCompare(id) ? "is-active" : ""}`,
-      type: "button",
-      title: "Add to side-by-side comparison",
-      "aria-label": "Compare movie",
-      onclick: (e) => {
-        e.stopPropagation();
-        toggleCompare(movie);
-        cmpBtn.classList.toggle("is-active", isInCompare(id));
-      },
-    },
-    "⇄"
-  );
-
-  const whyPills = [];
-  if (Array.isArray(movie.shared_keywords) && movie.shared_keywords.length) {
-    for (const kw of movie.shared_keywords.slice(0, 3)) {
-      whyPills.push(el("span", { class: "why-pill" }, kw));
-    }
+  const why = (movie.shared_keywords || []).slice(0, 3).map(kw => el("span", { class: "why-pill" }, kw));
+  if (movie.shared_studios?.length && why.length < 3) {
+    why.push(el("span", { class: "why-pill is-studio" }, movie.shared_studios[0]));
   }
-  if (Array.isArray(movie.shared_studios) && movie.shared_studios.length && whyPills.length < 3) {
-    whyPills.push(el("span", { class: "why-pill is-studio" }, movie.shared_studios[0]));
-  }
-
-  let hoverTimer;
-  return el(
-    "article",
-    {
-      class: "movie-card",
-      tabindex: "0",
-      role: "button",
-      "aria-label": `Open details for ${movie.title}`,
-      onpointerenter: () => {
-        hoverTimer = setTimeout(() => prefetchMovie(id), 80);
-      },
-      onpointerleave: () => clearTimeout(hoverTimer),
-      onclick: () => openMovieDetails(id),
-      onkeydown: (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openMovieDetails(id);
-        }
-      },
+  const match = movie.same_franchise ? "Same series" : movie.match_percent ? `${movie.match_percent}% match` : "";
+  let timer;
+  const open = el("button", {
+    class: "card-open", type: "button", title: movie.title,
+    "aria-label": `Open details for ${movie.title}`,
+    onclick: () => openMovieDetails(id),
+    onpointerenter: e => {
+      if (e.pointerType === "mouse") timer = setTimeout(() => prefetchMovie(id), 300);
     },
-    el(
-      "div",
-      { class: "poster-wrap" },
-      posterContent,
-      el("div", { class: "card-badges" }, leftBadge || el("span"), rightBadge),
-      el("div", { class: "card-quick" }, likeBtn, wlBtn, cmpBtn)
+    onpointerleave: () => clearTimeout(timer),
+  }, movie.title);
+
+  return el("article", { class: "movie-card" },
+    el("div", { class: "poster-wrap" },
+      createPosterImg(movie.poster_url, id, movie.title),
+      ratingBadge(movie),
+      match ? el("span", { class: "badge-match" }, match) : null
     ),
-    el(
-      "div",
-      { class: "card-body" },
-      el("h3", { class: "card-title" }, movie.title),
-      el("div", { class: "card-meta" }, [year, genresText].filter(Boolean).join(" · ") || "Movie"),
-      whyPills.length ? el("div", { class: "card-why" }, whyPills) : null
+    el("h3", { class: "card-title" }, open),
+    el("div", { class: "card-meta" }, [movieYear(movie), movieGenres(movie, 2)].filter(Boolean).join(" · ")),
+    why.length ? el("div", { class: "card-why" }, why) : null,
+    el("div", { class: "card-quick" },
+      movieAction(movie, "watchlist", true), movieAction(movie, "like", true), movieAction(movie, "compare", true)
     )
   );
 }
 
-function renderGrid(container, movies) {
-  clear(container);
-  if (!movies || !movies.length) {
-    container.appendChild(el("p", { class: "muted" }, "No movies found."));
+function renderGrid(container, movies, append = false) {
+  if (!append) container.replaceChildren();
+  if (!movies?.length) {
+    if (!append) container.append(el("p", { class: "muted" }, "No movies found. Try another search or fewer filters."));
     return;
   }
-  const frag = document.createDocumentFragment();
-  for (const m of movies) frag.appendChild(createMovieCard(m));
-  container.appendChild(frag);
+  container.append(...movies.map(createMovieCard));
 }
 
-// ============================================================
-// HERO
-// ============================================================
-function renderHero(movie) {
-  state.heroMovie = movie;
-  const slot = document.getElementById("heroSlot");
-  clear(slot);
+// Keep the controls mounted so keyboard focus survives slide changes.
+function setFeatured(items) {
+  const current = state.featured[state.slide]?.tmdb_id;
+  const withArt = items.filter(m => m.backdrop_url);
+  state.featured = (withArt.length ? withArt : items).slice(0, 5);
+  const slot = byId("heroSlot");
+  slot.hidden = !state.featured.length;
+  if (slot.hidden) return;
   slot.className = "hero";
+  slot.querySelector(".hero-controls").hidden = state.featured.length < 2;
+  byId("heroDots").replaceChildren(...state.featured.map((movie, i) => el("button", {
+    type: "button", "aria-label": `Show ${movie.title}`, onclick: () => showSlide(i)
+  })));
+  showSlide(Math.max(0, state.featured.findIndex(m => m.tmdb_id === current)));
+}
 
+function showSlide(index) {
+  const count = state.featured.length;
+  state.slide = (index + count) % count;
+  const movie = state.featured[state.slide];
   const bgUrl = movie.backdrop_url || movie.poster_url;
-  const year = movie.year || (movie.release_date ? movie.release_date.slice(0, 4) : "");
-  const rating = movie.vote_average ? Number(movie.vote_average).toFixed(1) : null;
-  const genres = Array.isArray(movie.genres)
-    ? movie.genres.map((g) => (typeof g === "string" ? g : g.name)).filter(Boolean).slice(0, 3).join(" · ")
-    : "";
-
-  const wlLabel = isInWatchlist(movie.tmdb_id) ? "✓ In Watchlist" : "+ Watchlist";
-
-  slot.append(
-    bgUrl ? el("img", { class: "hero-bg", src: bgUrl, alt: movie.title, fetchpriority: "high", decoding: "async" }) : null,
-    el("div", { class: "hero-overlay" }),
-    el(
-      "div",
-      { class: "hero-content" },
-      el("span", { class: "kicker" }, "Featured Spotlight"),
-      el("h1", { class: "hero-title" }, movie.title),
-      el(
-        "div",
-        { class: "hero-meta" },
-        rating ? el("span", { class: "rating-pill" }, `★ ${rating}`) : null,
-        year ? el("span", {}, year) : null,
-        genres ? el("span", {}, genres) : null
-      ),
-      el("p", { class: "hero-desc" }, movie.overview || "Find your next favorite movie tailored to your taste."),
-      el(
-        "div",
-        { class: "hero-actions" },
-        el("button", { class: "accent-btn", type: "button", onclick: () => openMovieDetails(movie.tmdb_id) }, "Explore Movie"),
-        el(
-          "button",
-          {
-            class: "pill-btn",
-            type: "button",
-            onclick: (e) => {
-              toggleWatchlist(movie);
-              e.currentTarget.textContent = isInWatchlist(movie.tmdb_id) ? "✓ In Watchlist" : "+ Watchlist";
-            },
-          },
-          wlLabel
-        )
-      )
+  const slide = byId("heroSlide");
+  const image = bgUrl ? el("img", {
+    class: movie.backdrop_url ? "hero-bg" : "hero-bg is-poster",
+    src: bgUrl, alt: "", fetchpriority: "high", decoding: "async",
+    onerror: e => {
+      if (movie.poster_url && !e.target.classList.contains("is-poster")) {
+        e.target.classList.add("is-poster");
+        e.target.src = movie.poster_url;
+      } else {
+        e.target.remove();
+      }
+    },
+  }) : null;
+  slide.replaceChildren();
+  if (image) slide.append(image);
+  const meta = [movieYear(movie), formatRuntime(movie.runtime), movieGenres(movie, 3)].filter(Boolean);
+  slide.append(el("div", { class: "hero-content" },
+    el("span", { class: "kicker" }, "In the spotlight"),
+    el("h1", { class: "hero-title" }, movie.title),
+    el("div", { class: "hero-meta" }, ratingBadge(movie), meta.map(item => el("span", {}, item))),
+    movie.overview ? el("p", { class: "hero-desc" }, movie.overview) : null,
+    el("div", { class: "hero-actions" },
+      el("button", { class: "accent-btn", type: "button", onclick: () => openMovieDetails(movie.tmdb_id) },
+        icon("info"), "More info"),
+      movieAction(movie, "watchlist")
     )
-  );
+  ));
+  [...byId("heroDots").children].forEach((dot, i) => dot.setAttribute("aria-pressed", String(i === state.slide)));
 }
 
 // ============================================================
 // PERSONALIZED "BECAUSE YOU LIKED" SHELF
 // ============================================================
+let shelfRequest = 0;
 async function refreshForYouShelf() {
-  const section = document.getElementById("forYouSection");
+  const request = ++shelfRequest;
+  const section = byId("forYouSection");
   if (!state.liked.length) {
     section.hidden = true;
     return;
   }
   const seeds = state.liked.slice(0, 10);
-  const subtitle = document.getElementById("forYouSubtitle");
+  const subtitle = byId("forYouSubtitle");
   const names = seeds.slice(0, 3).map((m) => m.title).join(", ");
   subtitle.textContent = `Inspired by ${names}${seeds.length > 3 ? ` + ${seeds.length - 3} more` : ""}`;
   section.hidden = false;
 
-  const grid = document.getElementById("forYouGrid");
+  const grid = byId("forYouGrid");
   renderSkeletons(grid, 6);
   try {
     const data = await apiFetch("/api/recommend/blend", {
@@ -562,13 +515,14 @@ async function refreshForYouShelf() {
         quality_weight: 0.22,
       }),
     });
+    if (request !== shelfRequest) return;
     if (!data.results.length) {
       section.hidden = true;
       return;
     }
     renderGrid(grid, data.results);
   } catch {
-    section.hidden = true;
+    if (request === shelfRequest) section.hidden = true;
   }
 }
 
@@ -590,165 +544,202 @@ function buildFilterParams() {
   return p;
 }
 
-async function loadDiscoverFeed({ append = false, updateHero = false } = {}) {
-  const grid = document.getElementById("feedGrid");
-  const titleEl = document.getElementById("feedTitle");
-  const metaEl = document.getElementById("feedMeta");
-  const loadMoreBtn = document.getElementById("loadMoreBtn");
+let feedRequest = 0;
 
-  const localOnlyCats = new Set(["hidden_gems", "classics", "blockbusters"]);
-  const useBrowse = state.filtersActive || localOnlyCats.has(state.category) || append;
-
+async function loadDiscoverFeed({ append = false } = {}) {
+  const request = ++feedRequest;
+  const grid = byId("feedGrid");
+  const meta = byId("feedMeta");
+  const more = byId("loadMoreBtn");
+  const category = state.category;
+  const preset = { trending: "popular", upcoming: "newest", now_playing: "newest" }[category] || category;
+  const useBrowse = state.filtersActive || ["hidden_gems", "classics", "blockbusters"].includes(category);
+  const home = category === "trending" && !useBrowse;
+  byId("feedTitle").textContent = CATEGORY_LABELS[category];
+  const count = Object.values(state.filters).filter(Boolean).length;
+  byId("filterCount").hidden = !count;
+  byId("filterCount").textContent = count;
+  more.disabled = true;
+  let cached;
   if (!append) {
     state.browseOffset = 0;
-    state.browseItems = [];
-    if (!useBrowse && state.category === "trending") {
+    meta.textContent = "";
+    more.hidden = true;
+    if (home) {
       try {
-        const cachedHome = JSON.parse(localStorage.getItem(HOME_CACHE_KEY) || "null");
-        if (cachedHome && Array.isArray(cachedHome.items) && cachedHome.items.length) {
-          renderGrid(grid, cachedHome.items);
-          metaEl.textContent = `${cachedHome.items.length} curated picks`;
-          if (updateHero) renderHero(cachedHome.items[0]);
-        } else {
-          renderSkeletons(grid, 12);
+        cached = JSON.parse(localStorage.getItem(HOME_CACHE_KEY))?.items;
+        if (cached?.length) {
+          renderGrid(grid, cached);
+          if (!state.featured.length) setFeatured(cached);
         }
       } catch {
-        renderSkeletons(grid, 12);
+        cached = null;
       }
-    } else {
-      renderSkeletons(grid, 12);
     }
+    if (!cached?.length) renderSkeletons(grid);
   }
-
-  titleEl.textContent = CATEGORY_LABELS[state.category] || "Discover";
-
   try {
+    let items;
     if (useBrowse) {
-      const preset = localOnlyCats.has(state.category)
-        ? state.category
-        : state.category === "top_rated"
-          ? "top_rated"
-          : state.category === "upcoming" || state.category === "now_playing"
-            ? "newest"
-            : "popular";
       const params = buildFilterParams();
       params.set("preset", preset);
-      params.set("offset", String(state.browseOffset));
+      params.set("offset", state.browseOffset);
       params.set("limit", "20");
-      const data = await apiFetch(`/api/browse?${params.toString()}`);
-      state.browseTotal = data.total;
-      state.browseItems = append ? [...state.browseItems, ...data.results] : data.results;
-      state.browseOffset = state.browseItems.length;
-      renderGrid(grid, state.browseItems);
-      metaEl.textContent = `${data.total.toLocaleString()} movies found`;
-      loadMoreBtn.hidden = state.browseOffset >= data.total;
-      if (updateHero && state.browseItems.length) renderHero(state.browseItems[0]);
+      const data = await apiFetch(`/api/browse?${params}`);
+      if (request !== feedRequest) return;
+      items = data.results;
+      state.browseOffset += items.length;
+      more.hidden = !items.length || state.browseOffset >= data.total || state.browseOffset > 5000;
+      meta.textContent = `${data.total.toLocaleString()} movies found`;
     } else {
-      const items = await apiFetch(`/api/home?category=${encodeURIComponent(state.category)}&limit=20`);
-      renderGrid(grid, items);
-      metaEl.textContent = `${items.length} curated picks`;
-      loadMoreBtn.hidden = true;
-      if (updateHero && items.length) renderHero(items[0]);
-      if (state.category === "trending" && items.length) {
-        try {
-          localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ ts: Date.now(), items }));
-        } catch {
-          // ignore storage quota
-        }
+      items = await apiFetch(`/api/home?category=${category}&limit=20`);
+      if (request !== feedRequest) return;
+    }
+    if (!cached || JSON.stringify(cached) !== JSON.stringify(items)) {
+      renderGrid(grid, items, append);
+      if (!state.featured.length || home) setFeatured(items);
+    }
+    if (home && items.length) {
+      try {
+        localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ ts: Date.now(), items }));
+      } catch {
+        // Browsing still works without persistent storage.
       }
     }
-  } catch (err) {
-    clear(grid);
-    grid.appendChild(el("p", { class: "muted" }, `Could not load movies: ${err.message}`));
-    loadMoreBtn.hidden = true;
+  } catch {
+    if (request !== feedRequest) return;
+    if (!cached?.length && !append) clear(grid);
+    if (!state.featured.length) byId("heroSlot").hidden = true;
+    meta.replaceChildren(cached?.length ? "Showing saved results. " : "Couldn’t load movies. ",
+      el("button", { class: "ghost-btn", onclick: () => loadDiscoverFeed({ append }) }, "Try again"));
+    more.hidden = true;
+  } finally {
+    if (request === feedRequest) more.disabled = false;
   }
 }
 
-// ============================================================
-// GLOBAL SEARCH + AUTOCOMPLETE
-// ============================================================
-const runDropdownSearch = debounce(async (query) => {
-  const dropdown = document.getElementById("searchDropdown");
-  if (query.trim().length < 2) {
+// Global and mixer searches share keyboard navigation and stale response handling.
+function setupSearch(input, dropdown, selectMovie, submit) {
+  let generation = 0;
+  let selected = -1;
+  let timer;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", dropdown.id);
+  input.setAttribute("aria-autocomplete", "list");
+  dropdown.setAttribute("role", "listbox");
+
+  function dismiss() {
+    clearTimeout(timer);
+    generation++;
+    selected = -1;
     dropdown.hidden = true;
-    return;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
   }
-  try {
-    const data = await apiFetch(`/api/search?query=${encodeURIComponent(query)}&limit=8`);
-    clear(dropdown);
-    if (!data.results.length) {
-      dropdown.appendChild(el("div", { class: "dropdown-meta", style: "padding:10px" }, "No matching movies"));
-    } else {
-      for (const m of data.results) {
-        const year = m.year || (m.release_date ? m.release_date.slice(0, 4) : "");
-        const item = el(
-          "button",
-          {
-            class: "dropdown-item",
-            type: "button",
-            role: "option",
-            onclick: () => {
-              dropdown.hidden = true;
-              openMovieDetails(m.tmdb_id);
-            },
-          },
-          m.poster_url
-            ? el("img", { src: m.poster_url, alt: "" })
-            : el("div", { class: "dropdown-thumb-empty" }),
-          el(
-            "div",
-            { class: "dropdown-text" },
-            el("div", { class: "dropdown-title" }, m.title),
-            el(
-              "div",
-              { class: "dropdown-meta" },
-              [year, m.vote_average ? `★ ${Number(m.vote_average).toFixed(1)}` : "", (m.genres || []).slice(0, 2).join(", ")]
-                .filter(Boolean)
-                .join(" · ")
-            )
-          )
-        );
-        dropdown.appendChild(item);
-      }
+
+  async function suggest(query, request) {
+    try {
+      const { results } = await apiFetch(`/api/search?query=${encodeURIComponent(query)}&limit=8`);
+      if (request !== generation) return;
+      dropdown.replaceChildren(...results.map((movie, i) => el("button", {
+        class: "dropdown-item", id: dropdown.id + i, type: "button", role: "option", tabindex: "-1",
+        "aria-selected": "false",
+        onmousedown: e => e.preventDefault(),
+        onclick: () => {
+          dismiss();
+          selectMovie(movie);
+        },
+      },
+        movie.poster_url ? el("img", { src: movie.poster_url, alt: "", onerror: e => e.target.hidden = true }) : null,
+        el("div", { class: "dropdown-text" },
+          el("div", { class: "dropdown-title" }, movie.title),
+          el("div", { class: "dropdown-meta" }, [movieYear(movie), movieGenres(movie, 2)].filter(Boolean).join(" · "))
+        )
+      )));
+      if (!results.length) dropdown.append(el("p", { class: "dropdown-meta" }, "No matching movies"));
+      dropdown.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    } catch {
+      if (request === generation) dismiss();
     }
-    dropdown.hidden = false;
-  } catch {
-    dropdown.hidden = true;
   }
-}, 120);
+
+  dismiss();
+  input.addEventListener("input", () => {
+    dismiss();
+    const query = input.value.trim();
+    if (query.length >= 2) timer = setTimeout(() => suggest(query, generation), 200);
+  });
+  input.addEventListener("blur", dismiss);
+  input.addEventListener("keydown", e => {
+    if (e.isComposing) return;
+    const items = dropdown.querySelectorAll("button");
+    if (e.key === "Escape") {
+      e.preventDefault();
+      dismiss();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (selected >= 0) items[selected].click();
+      else if (submit) {
+        dismiss();
+        submit(input.value);
+      }
+    } else if (!dropdown.hidden && items.length && ["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      const direction = e.key === "ArrowDown" ? 1 : -1;
+      selected = selected < 0 && direction < 0 ? items.length - 1 : (selected + direction + items.length) % items.length;
+      items.forEach((item, i) => item.setAttribute("aria-selected", String(i === selected)));
+      input.setAttribute("aria-activedescendant", items[selected].id);
+      items[selected].scrollIntoView({ block: "nearest" });
+    }
+  });
+}
+
+let searchRequest = 0;
+function clearSearch() {
+  searchRequest++;
+  byId("globalSearch").value = "";
+  byId("clearSearchBtn").hidden = true;
+  byId("searchResultsSection").hidden = true;
+  byId("discovery").hidden = false;
+}
 
 async function runFullSearch(query) {
   const q = query.trim();
-  const sec = document.getElementById("searchResultsSection");
-  if (q.length < 2) {
-    sec.hidden = true;
-    return;
-  }
-  switchTab("discover");
+  const sec = byId("searchResultsSection");
+  if (!q) return clearSearch();
+  const request = ++searchRequest;
+  byId("globalSearch").blur();
+  switchTab("discover", true);
+  byId("discovery").hidden = true;
   sec.hidden = false;
-  document.getElementById("searchResultsTitle").textContent = `Results for “${q}”`;
-  const meta = document.getElementById("searchResultsMeta");
+  byId("searchResultsTitle").textContent = `Results for “${q}”`;
+  const meta = byId("searchResultsMeta");
   meta.textContent = "Searching…";
-  const grid = document.getElementById("searchResultsGrid");
+  const grid = byId("searchResultsGrid");
   renderSkeletons(grid, 6);
   try {
     const data = await apiFetch(`/api/search?query=${encodeURIComponent(q)}&limit=24`);
-    meta.textContent = `${data.count} movies found`;
+    if (request !== searchRequest) return;
+    meta.textContent = `${data.results.length} movies found`;
     renderGrid(grid, data.results);
   } catch (err) {
+    if (request !== searchRequest) return;
     meta.textContent = err.message;
-    renderGrid(grid, []);
+    clear(grid);
   }
 }
 
 // ============================================================
 // MOOD SEARCH
 // ============================================================
+let moodRequest = 0;
 async function runMoodSearch(query) {
-  const grid = document.getElementById("moodGrid");
-  const meta = document.getElementById("moodMeta");
-  const qw = document.getElementById("moodQuality").value;
-  const minRating = document.getElementById("moodMinRating").value;
+  const request = ++moodRequest;
+  const grid = byId("moodGrid");
+  const meta = byId("moodMeta");
+  const qw = byId("moodQuality").value;
+  const minRating = byId("moodMinRating").value;
   renderSkeletons(grid, 12);
   clear(meta);
   try {
@@ -759,6 +750,7 @@ async function runMoodSearch(query) {
       min_rating: minRating,
     });
     const data = await apiFetch(`/api/recommend/mood?${params.toString()}`);
+    if (request !== moodRequest) return;
     meta.append(el("span", {}, `${data.results.length} movies matching your mood`));
     if (data.matched_terms.length) {
       meta.append(el("span", {}, " · Themes: "));
@@ -768,6 +760,7 @@ async function runMoodSearch(query) {
     }
     renderGrid(grid, data.results);
   } catch (err) {
+    if (request !== moodRequest) return;
     meta.textContent = `Mood search error: ${err.message}`;
     clear(grid);
   }
@@ -776,8 +769,13 @@ async function runMoodSearch(query) {
 // ============================================================
 // MOVIE MIXER (VECTOR BLENDING)
 // ============================================================
+let mixRequest = 0;
 function renderMixerSeeds() {
-  const wrap = document.getElementById("mixerSeeds");
+  mixRequest++;
+  byId("runMixBtn").disabled = !state.mixerSeeds.length;
+  byId("mixerMeta").textContent = "";
+  clear(byId("mixerGrid"));
+  const wrap = byId("mixerSeeds");
   clear(wrap);
   for (const s of state.mixerSeeds) {
     wrap.appendChild(
@@ -802,64 +800,31 @@ function renderMixerSeeds() {
   }
 }
 
-async function addMixerSeed(movie) {
+function addMixerSeed(movie) {
   if (state.mixerSeeds.length >= 4) {
     toast("Up to 4 movies can be blended at once");
     return;
   }
-  if (state.mixerSeeds.some((m) => Number(m.tmdb_id) === Number(movie.tmdb_id))) return;
-  state.mixerSeeds.push(slimMovie(movie));
-  renderMixerSeeds();
-}
-
-const runMixerAutocomplete = debounce(async (query) => {
-  const dropdown = document.getElementById("mixerDropdown");
-  if (query.trim().length < 2) {
-    dropdown.hidden = true;
+  if (state.mixerSeeds.some((m) => Number(m.tmdb_id) === Number(movie.tmdb_id))) {
+    toast("That movie is already in your mix.");
     return;
   }
-  try {
-    const data = await apiFetch(`/api/search?query=${encodeURIComponent(query)}&limit=6&include_tmdb=true`);
-    clear(dropdown);
-    for (const m of data.results) {
-      dropdown.appendChild(
-        el(
-          "button",
-          {
-            class: "dropdown-item",
-            type: "button",
-            onclick: () => {
-              addMixerSeed(m);
-              document.getElementById("mixerSearch").value = "";
-              dropdown.hidden = true;
-            },
-          },
-          m.poster_url ? el("img", { src: m.poster_url, alt: "" }) : el("div", { class: "dropdown-thumb-empty" }),
-          el(
-            "div",
-            { class: "dropdown-text" },
-            el("div", { class: "dropdown-title" }, m.title),
-            el("div", { class: "dropdown-meta" }, [m.year, m.vote_average ? `★ ${m.vote_average}` : ""].filter(Boolean).join(" · "))
-          )
-        )
-      );
-    }
-    dropdown.hidden = data.results.length === 0;
-  } catch {
-    dropdown.hidden = true;
-  }
-}, 180);
+  state.mixerSeeds.push(slimMovie(movie));
+  renderMixerSeeds();
+  return true;
+}
 
 async function runBlend() {
   if (!state.mixerSeeds.length) {
     toast("Add at least 1 movie to blend");
     return;
   }
-  const grid = document.getElementById("mixerGrid");
-  const meta = document.getElementById("mixerMeta");
+  const request = ++mixRequest;
+  const grid = byId("mixerGrid");
+  const meta = byId("mixerMeta");
   renderSkeletons(grid, 12);
   try {
-    const qw = Number(document.getElementById("mixerQuality").value);
+    const qw = Number(byId("mixerQuality").value);
     const data = await apiFetch("/api/recommend/blend", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -869,9 +834,11 @@ async function runBlend() {
         quality_weight: qw,
       }),
     });
+    if (request !== mixRequest) return;
     meta.textContent = `Movies that feel like ${data.seeds.map((s) => s.title).join(" + ")}`;
     renderGrid(grid, data.results);
   } catch (err) {
+    if (request !== mixRequest) return;
     meta.textContent = err.message;
     clear(grid);
   }
@@ -881,10 +848,15 @@ async function runBlend() {
 // WATCHLIST VIEW
 // ============================================================
 function renderWatchlist() {
-  const grid = document.getElementById("watchlistGrid");
-  const empty = document.getElementById("watchlistEmpty");
+  const grid = byId("watchlistGrid");
+  const empty = byId("watchlistEmpty");
   const items = state.listSubTab === "liked" ? state.liked : state.watchlist;
   if (!items.length) {
+    const liked = state.listSubTab === "liked";
+    empty.querySelector("h3").textContent = liked ? "No liked movies yet" : "Your watchlist is empty";
+    empty.querySelector("p").textContent = liked
+      ? "Tap the heart on a movie to get personalized picks in Discover."
+      : "Tap the bookmark on a movie to save it here.";
     clear(grid);
     empty.hidden = false;
     return;
@@ -918,7 +890,7 @@ async function loadInsights() {
   if (state.statsLoaded) return;
   try {
     const s = await apiFetch("/api/stats");
-    const kpis = document.getElementById("statsKpis");
+    const kpis = byId("statsKpis");
     clear(kpis);
     const items = [
       [Number(s.total_movies).toLocaleString(), "Classic Movies"],
@@ -933,16 +905,16 @@ async function loadInsights() {
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-val" }, val), el("div", { class: "kpi-label" }, label))
       );
     }
-    renderBarChart(document.getElementById("genreChart"), s.genre_counts, "name", "count", 14);
-    renderBarChart(document.getElementById("decadeChart"), s.decade_counts, "decade", "count", 12);
+    renderBarChart(byId("genreChart"), s.genre_counts, "name", "count", 14);
+    renderBarChart(byId("decadeChart"), s.decade_counts, "decade", "count", 12);
     renderBarChart(
-      document.getElementById("languageChart"),
+      byId("languageChart"),
       s.top_languages.map((l) => ({ name: langLabel(l.code), count: l.count })),
       "name",
       "count",
       10
     );
-    const fl = document.getElementById("franchiseList");
+    const fl = byId("franchiseList");
     clear(fl);
     for (const f of s.top_franchises.slice(0, 10)) {
       fl.appendChild(
@@ -958,28 +930,41 @@ async function loadInsights() {
 // ============================================================
 // MOVIE DETAILS MODAL
 // ============================================================
+const modalStack = [];
+function updateModalFocus() {
+  const active = modalStack.at(-1)?.modal;
+  document.body.style.overflow = active ? "hidden" : "";
+  document.querySelectorAll(".topbar, main, footer, .modal").forEach(node => {
+    node.inert = Boolean(active && node !== active);
+  });
+}
+
 function openModal(id) {
-  const modal = document.getElementById(id);
+  const modal = byId(id);
+  if (modal.hidden) modalStack.push({ modal, opener: document.activeElement });
   modal.hidden = false;
-  document.body.style.overflow = "hidden";
+  updateModalFocus();
+  modal.scrollTop = 0;
+  modal.querySelector(".modal-close").focus({ preventScroll: true });
 }
 
 function closeModal(id) {
-  const modal = document.getElementById(id);
+  const modal = byId(id);
   modal.hidden = true;
-  if (id === "trailerModal") clear(document.getElementById("trailerBody"));
+  if (id === "trailerModal") clear(byId("trailerBody"));
   if (id === "movieModal") {
     state.currentDetailId = null;
     const url = new URL(window.location.href);
     url.searchParams.delete("movie");
     history.replaceState({}, "", url.toString());
   }
-  const anyOpen = [...document.querySelectorAll(".modal")].some((m) => !m.hidden);
-  if (!anyOpen) document.body.style.overflow = "";
+  const { opener } = modalStack.pop();
+  updateModalFocus();
+  opener.focus({ preventScroll: true });
 }
 
 function openTrailer(trailer) {
-  const body = document.getElementById("trailerBody");
+  const body = byId("trailerBody");
   clear(body);
   body.appendChild(
     el("iframe", {
@@ -993,27 +978,20 @@ function openTrailer(trailer) {
   openModal("trailerModal");
 }
 
-async function loadDetailRecs(tmdbId, title, container, metaEl) {
-  renderSkeletons(container, 6);
+async function loadDetailRecs(id, grid, meta) {
+  const quality = state.detailQuality;
+  renderSkeletons(grid, 6);
   try {
-    const params = new URLSearchParams({
-      tmdb_id: String(tmdbId),
-      title: title || "",
-      top_n: "12",
-      quality_weight: String(state.detailQuality),
-    });
-    const data = await apiFetch(`/api/recommend/similar?${params.toString()}`);
-    if (data.source === "hybrid_live" || data.source === "tmdb_live") {
-      metaEl.textContent = "Including new releases & timeless favorites";
-    } else if (data.source === "hybrid_tfidf") {
-      metaEl.textContent = "Picked for similar story, tone & style";
-    } else {
-      metaEl.textContent = "No similar movies found yet.";
-    }
-    renderGrid(container, data.results);
+    const data = await apiFetch(`/api/recommend/similar?tmdb_id=${id}&top_n=12&quality_weight=${quality}`);
+    if (state.currentDetailId !== id || state.detailQuality !== quality) return;
+    meta.textContent = data.source === "hybrid_tfidf"
+      ? "Picked for similar story, tone & style"
+      : "Including new releases & timeless favorites";
+    renderGrid(grid, data.results);
   } catch (err) {
-    metaEl.textContent = err.message;
-    clear(container);
+    if (state.currentDetailId !== id || state.detailQuality !== quality) return;
+    meta.textContent = err.message;
+    clear(grid);
   }
 }
 
@@ -1024,25 +1002,31 @@ async function openMovieDetails(tmdbId) {
   url.searchParams.set("movie", String(id));
   history.replaceState({}, "", url.toString());
 
-  const body = document.getElementById("modalBody");
+  const body = byId("modalBody");
   clear(body);
   body.appendChild(el("div", { style: "padding:64px;text-align:center;color:var(--muted)" }, "Loading movie details…"));
   openModal("movieModal");
 
-  // Start details AND hybrid recommendations IN PARALLEL (eliminates sequential waterfall!)
-  const recsPromise = apiFetch(
-    `/api/recommend/similar?tmdb_id=${id}&top_n=12&quality_weight=${state.detailQuality}`
-  ).catch((err) => ({ _error: err.message }));
+  // Start recommendations while the detail request is in flight.
+  const recsGrid = el("div", { class: "movie-grid" });
+  const recsMeta = el("span", { class: "muted", style: "font-size:0.82rem" });
+  loadDetailRecs(id, recsGrid, recsMeta);
 
   try {
     const d = await apiFetch(`/api/movie/${id}?region=${USER_REGION}`);
+    if (state.currentDetailId !== id) return;
     clear(body);
 
     const genres = (d.genres || []).map((g) => g.name).filter(Boolean);
     const hero = el(
       "div",
       { class: "detail-hero" },
-      d.backdrop_url ? el("img", { class: "backdrop", src: d.backdrop_url, alt: "" }) : null,
+      d.backdrop_url
+        ? [
+            el("img", { class: "backdrop-blur", src: d.backdrop_url, alt: "", "aria-hidden": "true", decoding: "async" }),
+            el("img", { class: "backdrop", src: d.backdrop_url, alt: d.title, decoding: "async", onerror: () => hero.replaceChildren() }),
+          ]
+        : null,
       el("div", { class: "detail-hero-overlay" })
     );
 
@@ -1056,60 +1040,18 @@ async function openMovieDetails(tmdbId) {
       d.revenue ? el("span", { class: "stat-pill" }, `Box Office ${formatMoney(d.revenue)}`) : null,
     ];
 
-    const likeBtn = el(
-      "button",
-      {
-        class: `pill-btn ${isLiked(id) ? "is-active" : ""}`,
-        type: "button",
-        onclick: () => {
-          toggleLiked(d);
-          likeBtn.classList.toggle("is-active", isLiked(id));
-          likeBtn.textContent = isLiked(id) ? "♥ Liked" : "♡ Like";
-        },
-      },
-      isLiked(id) ? "♥ Liked" : "♡ Like"
-    );
-
-    const wlBtn = el(
-      "button",
-      {
-        class: `pill-btn ${isInWatchlist(id) ? "is-active" : ""}`,
-        type: "button",
-        onclick: () => {
-          toggleWatchlist(d);
-          wlBtn.classList.toggle("is-active", isInWatchlist(id));
-          wlBtn.textContent = isInWatchlist(id) ? "✓ In Watchlist" : "+ Watchlist";
-        },
-      },
-      isInWatchlist(id) ? "✓ In Watchlist" : "+ Watchlist"
-    );
-
-    const cmpBtn = el(
-      "button",
-      {
-        class: `pill-btn ${isInCompare(id) ? "is-active" : ""}`,
-        type: "button",
-        onclick: () => {
-          toggleCompare(d);
-          cmpBtn.classList.toggle("is-active", isInCompare(id));
-          cmpBtn.textContent = isInCompare(id) ? "✓ In Compare" : "⇄ Compare";
-        },
-      },
-      isInCompare(id) ? "✓ In Compare" : "⇄ Compare"
-    );
-
     const actions = [
       d.trailer ? el("button", { class: "accent-btn", type: "button", onclick: () => openTrailer(d.trailer) }, "▶ Watch Trailer") : null,
-      likeBtn,
-      wlBtn,
-      cmpBtn,
+      movieAction(d, "watchlist"),
+      movieAction(d, "like"),
+      movieAction(d, "compare"),
       el(
         "button",
         {
           class: "pill-btn",
           type: "button",
           onclick: () => {
-            addMixerSeed(d);
+            if (!addMixerSeed(d)) return;
             closeModal("movieModal");
             switchTab("mixer");
             toast(`Added "${d.title}" to Movie Mixer`);
@@ -1138,8 +1080,6 @@ async function openMovieDetails(tmdbId) {
         : null,
     ];
 
-    const recsGrid = el("div", { class: "movie-grid" });
-    const recsMeta = el("span", { class: "muted", style: "font-size:0.82rem" });
     const qVal = el("strong", {}, `${Math.round(state.detailQuality * 100)}%`);
     const qSlider = el("input", {
       type: "range",
@@ -1151,7 +1091,7 @@ async function openMovieDetails(tmdbId) {
         state.detailQuality = Number(e.target.value);
         qVal.textContent = `${Math.round(state.detailQuality * 100)}%`;
       },
-      onchange: () => loadDetailRecs(id, d.title, recsGrid, recsMeta),
+      onchange: () => loadDetailRecs(id, recsGrid, recsMeta),
     });
 
     const content = el(
@@ -1174,10 +1114,10 @@ async function openMovieDetails(tmdbId) {
           el("div", { class: "detail-pills" }, pills),
           d.directors && d.directors.length
             ? el("div", { class: "muted", style: "font-size:0.86rem" }, `Directed by ${d.directors.join(", ")}`)
-            : null
+            : null,
+          el("p", { class: "detail-overview" }, d.overview || "No synopsis available.")
         )
       ),
-      el("p", { class: "detail-overview" }, d.overview || "No synopsis available."),
       el("div", { class: "detail-actions" }, actions)
     );
 
@@ -1299,24 +1239,8 @@ async function openMovieDetails(tmdbId) {
     }
 
     body.append(hero, content);
-    renderSkeletons(recsGrid, 6);
-    recsPromise.then((data) => {
-      if (state.currentDetailId !== id) return;
-      if (data._error) {
-        recsMeta.textContent = data._error;
-        clear(recsGrid);
-        return;
-      }
-      if (data.source === "hybrid_live" || data.source === "tmdb_live") {
-        recsMeta.textContent = "Including new releases & timeless favorites";
-      } else if (data.source === "hybrid_tfidf") {
-        recsMeta.textContent = "Picked for similar story, tone & style";
-      } else {
-        recsMeta.textContent = "No similar movies found yet.";
-      }
-      renderGrid(recsGrid, data.results);
-    });
   } catch (err) {
+    if (state.currentDetailId !== id) return;
     clear(body);
     body.appendChild(el("div", { style: "padding:48px;text-align:center" }, el("h3", {}, "Could not load movie"), el("p", { class: "muted" }, err.message)));
   }
@@ -1330,7 +1254,7 @@ async function openCompareModal() {
     toast("Select at least 2 movies to compare (use the ⇄ button on any card)");
     return;
   }
-  const body = document.getElementById("compareBody");
+  const body = byId("compareBody");
   clear(body);
   body.appendChild(el("p", { class: "muted" }, "Comparing movies…"));
   openModal("compareModal");
@@ -1340,11 +1264,11 @@ async function openCompareModal() {
     const data = await apiFetch(`/api/compare?ids=${encodeURIComponent(ids)}`);
     clear(body);
 
-    const byId = Object.fromEntries(data.movies.map((m) => [m.tmdb_id, m]));
+    const moviesById = Object.fromEntries(data.movies.map((m) => [m.tmdb_id, m]));
     const simBanner = el("div", { class: "sim-banner" });
     for (const pair of data.pairs) {
-      const a = byId[pair.id_a];
-      const b = byId[pair.id_b];
+      const a = moviesById[pair.id_a];
+      const b = moviesById[pair.id_b];
       simBanner.appendChild(
         el(
           "div",
@@ -1391,10 +1315,14 @@ async function openCompareModal() {
 // ============================================================
 // TAB SWITCHING & INIT
 // ============================================================
-function switchTab(tabName) {
+function switchTab(tabName, searching = false) {
+  if (!searching) clearSearch();
+  window.scrollTo({ top: 0, behavior: "instant" });
   state.activeTab = tabName;
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.tab === tabName);
+    if (btn.dataset.tab === tabName) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   document.querySelectorAll(".view").forEach((view) => {
     const match = view.id === `view-${tabName}`;
@@ -1403,27 +1331,13 @@ function switchTab(tabName) {
   });
   if (tabName === "watchlist") renderWatchlist();
   if (tabName === "insights") loadInsights();
-  if (tabName === "mixer" && !state.mixerSeeds.length) {
-    state.mixerSeeds = state.meta && state.meta.tmdb_configured
-      ? [
-          { tmdb_id: 693134, title: "Dune: Part Two" },
-          { tmdb_id: 157336, title: "Interstellar" },
-        ]
-      : [
-          { tmdb_id: 27205, title: "Inception" },
-          { tmdb_id: 157336, title: "Interstellar" },
-        ];
-    renderMixerSeeds();
-    runBlend();
-  }
 }
 
 async function loadMeta() {
   try {
     const meta = await apiFetch("/api/meta");
-    state.meta = meta;
     if (!meta.tmdb_configured) {
-      const heroSlot = document.getElementById("heroSlot");
+      const heroSlot = byId("heroSlot");
       heroSlot.parentNode.insertBefore(
         el(
           "div",
@@ -1433,15 +1347,15 @@ async function loadMeta() {
         heroSlot.nextSibling
       );
     }
-    const gSel = document.getElementById("filterGenre");
+    const gSel = byId("filterGenre");
     for (const g of meta.genres) gSel.appendChild(el("option", { value: g }, g));
 
-    const lSel = document.getElementById("filterLanguage");
+    const lSel = byId("filterLanguage");
     for (const l of meta.languages) {
       lSel.appendChild(el("option", { value: l.code }, `${langLabel(l.code)} (${l.count.toLocaleString()})`));
     }
 
-    const mp = document.getElementById("moodPresets");
+    const mp = byId("moodPresets");
     clear(mp);
     for (const preset of meta.mood_presets) {
       mp.appendChild(
@@ -1451,7 +1365,7 @@ async function loadMeta() {
             class: "chip chip-sm",
             type: "button",
             onclick: () => {
-              document.getElementById("moodInput").value = preset.query;
+              byId("moodInput").value = preset.query;
               runMoodSearch(preset.query);
             },
           },
@@ -1465,6 +1379,9 @@ async function loadMeta() {
 }
 
 function wireEvents() {
+  byId("prevHero").onclick = () => showSlide(state.slide - 1);
+  byId("nextHero").onclick = () => showSlide(state.slide + 1);
+
   // Nav tabs
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -1472,106 +1389,109 @@ function wireEvents() {
   document.querySelectorAll("[data-go-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.goTab));
   });
-  document.getElementById("brandHome").addEventListener("click", (e) => {
+  byId("brandHome").addEventListener("click", (e) => {
     e.preventDefault();
-    document.getElementById("searchResultsSection").hidden = true;
-    document.getElementById("globalSearch").value = "";
     switchTab("discover");
-    window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
   // Search
-  const searchInput = document.getElementById("globalSearch");
-  const clearBtn = document.getElementById("clearSearchBtn");
-  const dropdown = document.getElementById("searchDropdown");
+  const searchInput = byId("globalSearch");
+  setupSearch(searchInput, byId("searchDropdown"), movie => openMovieDetails(movie.tmdb_id), runFullSearch);
   searchInput.addEventListener("input", () => {
-    const val = searchInput.value;
-    clearBtn.hidden = !val;
-    runDropdownSearch(val);
+    byId("clearSearchBtn").hidden = !searchInput.value;
+    if (!searchInput.value) clearSearch();
   });
-  searchInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      dropdown.hidden = true;
-      runFullSearch(searchInput.value);
-    }
-  });
-  clearBtn.addEventListener("click", () => {
-    searchInput.value = "";
-    clearBtn.hidden = true;
-    dropdown.hidden = true;
-    document.getElementById("searchResultsSection").hidden = true;
-  });
-  document.getElementById("exitSearchBtn").addEventListener("click", () => {
-    searchInput.value = "";
-    clearBtn.hidden = true;
-    document.getElementById("searchResultsSection").hidden = true;
-  });
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest("#searchWrap")) dropdown.hidden = true;
-    if (!e.target.closest(".mixer-search-wrap")) document.getElementById("mixerDropdown").hidden = true;
-  });
+  byId("clearSearchBtn").onclick = () => {
+    clearSearch();
+    searchInput.focus();
+  };
+  byId("exitSearchBtn").onclick = clearSearch;
 
-  // Category chips
-  document.querySelectorAll("#categoryChips .chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.querySelectorAll("#categoryChips .chip").forEach((c) => c.classList.remove("is-active"));
-      chip.classList.add("is-active");
-      state.category = chip.dataset.cat;
-      loadDiscoverFeed();
-    });
+  document.querySelectorAll("[data-cat], [data-list-tab]").forEach(btn => {
+    btn.setAttribute("aria-pressed", String(btn.classList.contains("is-active")));
   });
+  const categories = document.querySelectorAll("[data-cat]");
+  const categorySelect = byId("categorySelect");
+  function chooseCategory(category) {
+    categorySelect.value = category;
+    categories.forEach(chip => {
+      const active = chip.dataset.cat === category;
+      chip.classList.toggle("is-active", active);
+      chip.setAttribute("aria-pressed", String(active));
+    });
+    if (state.category === category) return;
+    state.category = category;
+    loadDiscoverFeed();
+  }
+  categories.forEach(chip => {
+    categorySelect.add(new Option(chip.textContent, chip.dataset.cat));
+    chip.onclick = () => chooseCategory(chip.dataset.cat);
+  });
+  categorySelect.onchange = () => chooseCategory(categorySelect.value);
 
   // Filters
-  const filtersPanel = document.getElementById("filtersPanel");
-  document.getElementById("toggleFiltersBtn").addEventListener("click", (e) => {
+  const filtersPanel = byId("filtersPanel");
+  byId("toggleFiltersBtn").addEventListener("click", (e) => {
     filtersPanel.hidden = !filtersPanel.hidden;
     e.currentTarget.setAttribute("aria-expanded", String(!filtersPanel.hidden));
   });
-  document.getElementById("filterMinRating").addEventListener("input", (e) => {
-    document.getElementById("filterMinRatingVal").textContent = Number(e.target.value).toFixed(1);
+  byId("filterMinRating").addEventListener("input", (e) => {
+    byId("filterMinRatingVal").textContent = Number(e.target.value).toFixed(1);
   });
-  document.getElementById("applyFiltersBtn").addEventListener("click", () => {
+  byId("applyFiltersBtn").addEventListener("click", () => {
     state.filters = {
-      genre: document.getElementById("filterGenre").value,
-      language: document.getElementById("filterLanguage").value,
-      decade: document.getElementById("filterDecade").value,
-      minRating: Number(document.getElementById("filterMinRating").value),
-      maxRuntime: document.getElementById("filterRuntime").value,
-      sortBy: document.getElementById("filterSort").value,
+      genre: byId("filterGenre").value,
+      language: byId("filterLanguage").value,
+      decade: byId("filterDecade").value,
+      minRating: Number(byId("filterMinRating").value),
+      maxRuntime: byId("filterRuntime").value,
+      sortBy: byId("filterSort").value,
     };
-    state.filtersActive = Object.values(state.filters).some((v) => v && v !== 0);
+    state.filtersActive = Object.values(state.filters).some(Boolean);
+    byId("toggleFiltersBtn").click();
+    byId("toggleFiltersBtn").focus();
     loadDiscoverFeed();
   });
-  document.getElementById("resetFiltersBtn").addEventListener("click", () => {
+  byId("resetFiltersBtn").addEventListener("click", () => {
     state.filters = { genre: "", language: "", decade: "", minRating: 0, maxRuntime: "", sortBy: "" };
     state.filtersActive = false;
-    document.getElementById("filterGenre").value = "";
-    document.getElementById("filterLanguage").value = "";
-    document.getElementById("filterDecade").value = "";
-    document.getElementById("filterMinRating").value = "0";
-    document.getElementById("filterMinRatingVal").textContent = "0.0";
-    document.getElementById("filterRuntime").value = "";
-    document.getElementById("filterSort").value = "";
+    byId("filterGenre").value = "";
+    byId("filterLanguage").value = "";
+    byId("filterDecade").value = "";
+    byId("filterMinRating").value = "0";
+    byId("filterMinRatingVal").textContent = "0.0";
+    byId("filterRuntime").value = "";
+    byId("filterSort").value = "";
     loadDiscoverFeed();
   });
-  document.getElementById("loadMoreBtn").addEventListener("click", () => loadDiscoverFeed({ append: true }));
-  document.getElementById("forYouRefreshBtn").addEventListener("click", refreshForYouShelf);
+  byId("loadMoreBtn").addEventListener("click", () => loadDiscoverFeed({ append: true }));
+  byId("forYouRefreshBtn").onclick = () => {
+    const grid = byId("forYouGrid");
+    const cards = [...grid.children];
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+    grid.replaceChildren(...cards);
+  };
 
   // Surprise Me
-  document.getElementById("surpriseBtn").addEventListener("click", async () => {
+  byId("surpriseBtn").addEventListener("click", async () => {
+    byId("surpriseBtn").disabled = true;
     try {
       const g = state.filters.genre || "";
       const pick = await apiFetch(`/api/surprise?min_rating=7.2${g ? `&genre=${encodeURIComponent(g)}` : ""}`);
-      openMovieDetails(pick.tmdb_id);
+      if (!modalStack.length) openMovieDetails(pick.tmdb_id);
     } catch (err) {
       toast(err.message);
+    } finally {
+      byId("surpriseBtn").disabled = false;
     }
   });
 
   // Compare
-  document.getElementById("compareBtn").addEventListener("click", openCompareModal);
-  document.getElementById("clearCompareBtn").addEventListener("click", () => {
+  byId("compareBtn").addEventListener("click", openCompareModal);
+  byId("clearCompareBtn").addEventListener("click", () => {
     state.compare = [];
     updateLibraryBadges();
     closeModal("compareModal");
@@ -1579,25 +1499,29 @@ function wireEvents() {
   });
 
   // Mood
-  document.getElementById("moodForm").addEventListener("submit", (e) => {
+  byId("moodForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    runMoodSearch(document.getElementById("moodInput").value.trim());
+    runMoodSearch(byId("moodInput").value.trim());
   });
-  document.getElementById("moodQuality").addEventListener("input", (e) => {
-    document.getElementById("moodQualityVal").textContent = `${Math.round(Number(e.target.value) * 100)}%`;
+  byId("moodQuality").addEventListener("input", (e) => {
+    byId("moodQualityVal").textContent = `${Math.round(Number(e.target.value) * 100)}%`;
   });
 
   // Mixer
-  document.getElementById("mixerSearch").addEventListener("input", (e) => runMixerAutocomplete(e.target.value));
-  document.getElementById("mixerQuality").addEventListener("input", (e) => {
-    document.getElementById("mixerQualityVal").textContent = `${Math.round(Number(e.target.value) * 100)}%`;
+  const mixer = byId("mixerSearch");
+  setupSearch(mixer, byId("mixerDropdown"), movie => {
+    addMixerSeed(movie);
+    mixer.value = "";
+    mixer.focus();
   });
-  document.getElementById("runMixBtn").addEventListener("click", runBlend);
-  document.getElementById("clearMixBtn").addEventListener("click", () => {
+  byId("mixerQuality").addEventListener("input", (e) => {
+    byId("mixerQualityVal").textContent = `${Math.round(Number(e.target.value) * 100)}%`;
+  });
+  byId("runMixBtn").addEventListener("click", runBlend);
+  byId("clearMixBtn").addEventListener("click", () => {
     state.mixerSeeds = [];
     renderMixerSeeds();
-    clear(document.getElementById("mixerGrid"));
-    document.getElementById("mixerMeta").textContent = "";
+    mixer.value = "";
   });
   document.querySelectorAll("[data-pair]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1612,13 +1536,17 @@ function wireEvents() {
   // Watchlist subtabs & import/export
   document.querySelectorAll("#listSubTabs .chip").forEach((chip) => {
     chip.addEventListener("click", () => {
-      document.querySelectorAll("#listSubTabs .chip").forEach((c) => c.classList.remove("is-active"));
+      document.querySelectorAll("#listSubTabs .chip").forEach((c) => {
+        c.classList.remove("is-active");
+        c.setAttribute("aria-pressed", "false");
+      });
+      chip.setAttribute("aria-pressed", "true");
       chip.classList.add("is-active");
       state.listSubTab = chip.dataset.listTab;
       renderWatchlist();
     });
   });
-  document.getElementById("exportListBtn").addEventListener("click", () => {
+  byId("exportListBtn").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify({ watchlist: state.watchlist, liked: state.liked }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1627,7 +1555,7 @@ function wireEvents() {
     URL.revokeObjectURL(a.href);
     toast("Exported library JSON");
   });
-  document.getElementById("importListInput").addEventListener("change", async (e) => {
+  byId("importListInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -1650,10 +1578,10 @@ function wireEvents() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!document.getElementById("trailerModal").hidden) closeModal("trailerModal");
-      else if (!document.getElementById("compareModal").hidden) closeModal("compareModal");
-      else if (!document.getElementById("movieModal").hidden) closeModal("movieModal");
-    } else if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) {
+      if (!byId("trailerModal").hidden) closeModal("trailerModal");
+      else if (!byId("compareModal").hidden) closeModal("compareModal");
+      else if (!byId("movieModal").hidden) closeModal("movieModal");
+    } else if (!modalStack.length && e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) {
       e.preventDefault();
       searchInput.focus();
     }
@@ -1669,9 +1597,8 @@ async function init() {
   if (movieParam && /^\d+$/.test(movieParam)) {
     openMovieDetails(Number(movieParam));
   }
-  await loadDiscoverFeed({ updateHero: true });
+  await loadDiscoverFeed();
   refreshForYouShelf();
-  warmSecondaryCategories();
 }
 
 init();
