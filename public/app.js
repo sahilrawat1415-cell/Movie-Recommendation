@@ -200,7 +200,8 @@ function createWatchSection(movie) {
     }
   }
 
-  const row = el("div", { class: "provider-row" });
+  const previewLimit = 4;
+  const row = el("div", { class: "provider-row", id: "watchPlatforms" });
   if (!platforms.size) {
     const searches = ["Netflix", "Prime Video", region === "IN" ? "JioHotstar" : "Apple TV"];
     for (const name of searches) {
@@ -214,7 +215,7 @@ function createWatchSection(movie) {
     row.appendChild(el(
       "a",
       {
-        ...external, class: "provider-badge is-link", href,
+        ...external, class: "provider-badge is-link", href, hidden: row.childElementCount >= previewLimit,
         title: href === watchUrl ? "View watch options on TMDB" : `Find ${movie.title} on ${name}`,
       },
       logo_url ? el("img", { src: logo_url, alt: "" }) : null,
@@ -223,12 +224,29 @@ function createWatchSection(movie) {
       el("span", { class: "provider-arrow", "aria-hidden": "true" }, "↗")
     ));
   }
+  const toggle = platforms.size > previewLimit
+    ? el("button", {
+        type: "button",
+        class: "ghost-btn",
+        "aria-controls": row.id,
+        "aria-expanded": "false",
+        onclick: (event) => {
+          const button = event.currentTarget;
+          const expanded = button.getAttribute("aria-expanded") !== "true";
+          button.setAttribute("aria-expanded", String(expanded));
+          button.textContent = expanded ? "Show fewer" : "All options";
+          for (let i = previewLimit; i < row.children.length; i++) {
+            row.children[i].hidden = !expanded;
+          }
+        },
+      }, "All options")
+    : null;
   return el(
     "div",
     { class: "detail-section" },
     el("div", { class: "detail-section-head" },
       el("h3", {}, `Where to Watch (${region})`),
-      el("a", { ...external, class: "ghost-btn", href: watchUrl }, "All options ↗")
+      toggle
     ),
     !platforms.size ? el("p", { class: "muted" }, "Availability is unconfirmed. Search for this movie on a platform below.") : null,
     row,
