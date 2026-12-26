@@ -175,7 +175,7 @@ function getProviderUrl(providerName, movieTitle, fallbackLink, region) {
   if (name.includes("paramount")) return `https://www.paramountplus.com/search/?q=${q}`;
   if (name.includes("peacock")) return `https://www.peacocktv.com/watch/search?q=${q}`;
   if (name.includes("fandango") || name.includes("vudu")) return `https://www.vudu.com/content/movies/search?searchString=${q}`;
-  if (name.includes("sonyliv")) return `https://www.sonyliv.com/search?q=${q}`;
+  if (/sony[\s-]*liv/.test(name)) return `https://www.sonyliv.com/search?q=${q}`;
   if (name.includes("zee5")) return `https://www.zee5.com/search?q=${q}`;
   if (name.includes("mubi")) return `https://mubi.com/en/search/films?query=${q}`;
   if (name.includes("crunchyroll")) return `https://www.crunchyroll.com/search?q=${q}`;
