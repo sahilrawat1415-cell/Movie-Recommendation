@@ -1381,10 +1381,13 @@ input[type=search]::-webkit-search-cancel-button { display: none; }
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+  margin-bottom: 8px;
 }
 
 .provider-badge {
   display: inline-flex;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 7px;
   padding: 6px 12px;

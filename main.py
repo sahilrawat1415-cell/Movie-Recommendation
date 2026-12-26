@@ -509,11 +509,8 @@ def _extract_credits(credits_payload: Optional[dict[str, Any]]) -> tuple[list[di
 
 
 def _extract_providers(providers_payload: Optional[dict[str, Any]], region: str = "US") -> dict[str, Any]:
-    if not providers_payload:
-        return {"region": region, "flatrate": [], "rent": [], "buy": [], "link": None}
-    results = providers_payload.get("results") or {}
-    bucket = results.get(region) or results.get("US") or results.get("IN") or {}
-    actual_region = region if region in results else ("US" if "US" in results else ("IN" if "IN" in results else region))
+    results = (providers_payload or {}).get("results") or {}
+    bucket = results.get(region) or {}
 
     def fmt(items: list[dict[str, Any]]) -> list[dict[str, str]]:
         return [
@@ -521,14 +518,16 @@ def _extract_providers(providers_payload: Optional[dict[str, Any]], region: str 
                 "name": item.get("provider_name", ""),
                 "logo_url": f"{TMDB_IMG_W92}{item['logo_path']}" if item.get("logo_path") else "",
             }
-            for item in items[:6]
+            for item in items
             if item.get("provider_name")
         ]
 
     return {
-        "region": actual_region,
+        "region": region,
         "link": bucket.get("link"),
         "flatrate": fmt(bucket.get("flatrate") or []),
+        "free": fmt(bucket.get("free") or []),
+        "ads": fmt(bucket.get("ads") or []),
         "rent": fmt(bucket.get("rent") or []),
         "buy": fmt(bucket.get("buy") or []),
     }
@@ -566,7 +565,7 @@ async def fetch_enriched_movie(tmdb_id: int, region: str = "US") -> dict[str, An
             "cast": [],
             "directors": [],
             "trailer": None,
-            "watch_providers": {"region": region, "flatrate": [], "rent": [], "buy": [], "link": None},
+            "watch_providers": _extract_providers(None, region),
             "collection_movies": col_movies,
             "tmdb_enriched": False,
         })

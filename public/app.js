@@ -184,6 +184,58 @@ function getProviderUrl(providerName, movieTitle, fallbackLink, region) {
 
 const USER_REGION = detectUserRegion();
 
+function createWatchSection(movie) {
+  const providers = movie.watch_providers || {};
+  const region = providers.region || USER_REGION;
+  const watchUrl = providers.link || `https://www.themoviedb.org/movie/${movie.tmdb_id}/watch?locale=${region}`;
+  const external = { target: "_blank", rel: "noopener noreferrer" };
+  const platforms = new Map();
+  const offers = { flatrate: "Stream", free: "Free", ads: "With ads", rent: "Rent", buy: "Buy" };
+  for (const [type, label] of Object.entries(offers)) {
+    for (const provider of providers[type] || []) {
+      const key = provider.name.trim().toLowerCase();
+      if (!key) continue;
+      if (!platforms.has(key)) platforms.set(key, { ...provider, labels: new Set() });
+      platforms.get(key).labels.add(label);
+    }
+  }
+
+  const row = el("div", { class: "provider-row" });
+  if (!platforms.size) {
+    const searches = ["Netflix", "Prime Video", region === "IN" ? "JioHotstar" : "Apple TV"];
+    for (const name of searches) {
+      row.appendChild(el("a", {
+        ...external, class: "provider-badge is-link", href: getProviderUrl(name, movie.title, watchUrl, region),
+      }, `Search ${name} ↗`));
+    }
+  }
+  for (const { name, logo_url, labels } of platforms.values()) {
+    const href = getProviderUrl(name, movie.title, watchUrl, region);
+    row.appendChild(el(
+      "a",
+      {
+        ...external, class: "provider-badge is-link", href,
+        title: href === watchUrl ? "View watch options on TMDB" : `Find ${movie.title} on ${name}`,
+      },
+      logo_url ? el("img", { src: logo_url, alt: "" }) : null,
+      el("span", {}, name),
+      el("span", { class: "muted" }, [...labels].join(" · ")),
+      el("span", { class: "provider-arrow", "aria-hidden": "true" }, "↗")
+    ));
+  }
+  return el(
+    "div",
+    { class: "detail-section" },
+    el("div", { class: "detail-section-head" },
+      el("h3", {}, `Where to Watch (${region})`),
+      el("a", { ...external, class: "ghost-btn", href: watchUrl }, "All options ↗")
+    ),
+    !platforms.size ? el("p", { class: "muted" }, "Availability is unconfirmed. Search for this movie on a platform below.") : null,
+    row,
+    platforms.size ? el("small", { class: "muted" }, "Availability by JustWatch") : null
+  );
+}
+
 function prefetchMovie(id) {
   if (!navigator.connection?.saveData) {
     apiFetch(`/api/movie/${id}?region=${USER_REGION}`).catch(() => {});
@@ -1121,58 +1173,7 @@ async function openMovieDetails(tmdbId) {
       el("div", { class: "detail-actions" }, actions)
     );
 
-    // Watch providers (clickable links to each platform + full watch page)
-    const prov = d.watch_providers;
-    if (prov && ((prov.flatrate && prov.flatrate.length) || (prov.rent && prov.rent.length) || (prov.buy && prov.buy.length))) {
-      const pRow = el("div", { class: "provider-row" });
-      const seenProv = new Set();
-      for (const p of [...(prov.flatrate || []), ...(prov.rent || []), ...(prov.buy || [])]) {
-        const key = String(p.name || "").toLowerCase();
-        if (!key || seenProv.has(key)) continue;
-        seenProv.add(key);
-        const href = getProviderUrl(p.name, d.title, prov.link, prov.region);
-        const inner = [
-          p.logo_url ? el("img", { src: p.logo_url, alt: "" }) : null,
-          el("span", {}, p.name),
-          href ? el("span", { class: "provider-arrow", "aria-hidden": "true" }, "↗") : null,
-        ];
-        pRow.appendChild(
-          href
-            ? el(
-                "a",
-                {
-                  class: "provider-badge is-link",
-                  href,
-                  target: "_blank",
-                  rel: "noopener noreferrer",
-                  title: `Open ${d.title} on ${p.name}`,
-                },
-                inner
-              )
-            : el("span", { class: "provider-badge" }, inner)
-        );
-        if (seenProv.size >= 8) break;
-      }
-      content.appendChild(
-        el(
-          "div",
-          { class: "detail-section" },
-          el(
-            "div",
-            { class: "detail-section-head" },
-            el("h3", {}, `Where to Watch (${prov.region})`),
-            prov.link
-              ? el(
-                  "a",
-                  { class: "ghost-btn", href: prov.link, target: "_blank", rel: "noopener noreferrer", style: "font-size:0.8rem" },
-                  "All options ↗"
-                )
-              : null
-          ),
-          pRow
-        )
-      );
-    }
+    content.appendChild(createWatchSection(d));
 
     // Cast
     if (d.cast && d.cast.length) {

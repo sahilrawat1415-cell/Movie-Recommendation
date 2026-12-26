@@ -140,7 +140,7 @@ hybrid     = (1 - w_q) * cosine_sim + w_q * WR_norm + franchise_boost
 - **Movie Mixer** — Combine 2–4 classic or new movies to discover films bridging their themes and tone.
 - **Because You Liked** — Personalized shelf driven by liked movies saved in `localStorage` (with Save Backup / Restore List JSON).
 - **Movie Details Modal** — Backdrop, tagline, rating/votes, runtime, budget/box office, embedded `youtube-nocookie.com` trailer, cast & director, live franchise collection shelf, IMDb link, and shareable `?movie=<tmdb_id>` URLs.
-- **Clickable Where to Watch** — Auto-detected region (`IN`, `US`, `GB`, etc.), deduplicated Stream / Rent / Buy links to Netflix, Prime Video, Disney+ / JioHotstar, Apple TV, Google Play Movies, YouTube, Hulu, Max, Paramount+, Peacock, Fandango At Home, SonyLIV, ZEE5, MUBI, and Crunchyroll, plus **All options ↗**.
+- **Where to Watch** groups subscription, free, ad-supported, rental and purchase options by platform for the detected region. Links open platform searches or the movie’s regional TMDB watch page. When listings are missing, clearly labeled search links and **All options ↗** remain available.
 - **Side-by-Side Compare** — Compare 2–3 movies across stats and exact pairwise similarity %.
 - **Cinema at a Glance** — Visual charts for genres, decades, languages, and largest film series.
 - **Surprise Me & Keyboard Shortcuts** — Random acclaimed gem picker; `/` focuses search, `Esc` closes modals.
@@ -229,7 +229,7 @@ python scripts/build_artifacts.py
 
 - **Sentence-Transformer Semantic Embeddings** — Augment or replace keyword TF-IDF with dense semantic embeddings and vector search for deeper plot/theme similarity.
 - **Cloud-Synced Accounts & Watchlists** — Add authentication and persistent watchlists/ratings backed by **Neon Postgres** or **Supabase** (Vercel Marketplace).
-- **Custom Domain & Expanded Watch Options** — Attach a custom domain, add TMDB’s legal `free` and `ads` streaming tiers, and expose a manual region switcher (`IN`, `US`, `GB`, etc.).
+- **Custom Domain & Region Selection** — Attach a custom domain and add a manual region switcher (`IN`, `US`, `GB`, etc.).
 - **Optional Router Split** — If `main.py` grows further, split endpoints into focused FastAPI routers (`catalog.py`, `recommendations.py`, `tmdb.py`).
 
 ---

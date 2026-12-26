@@ -134,6 +134,31 @@ class TestFastAPIRoutes(unittest.TestCase):
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual(tmdb_get.await_args.args[1]["sort_by"], expected)
 
+    @patch.object(main, "tmdb_get")
+    def test_regional_watch_links(self, tmdb_get) -> None:
+        link = "https://www.themoviedb.org/movie/157336/watch?locale=IN"
+        tmdb_get.return_value = {
+            "id": 157336,
+            "title": "Interstellar",
+            "watch/providers": {"results": {"IN": {
+                "link": link,
+                "free": [{"provider_name": "Free service", "logo_path": "/free.png"}],
+                "ads": [{"provider_name": "Ad service"}],
+                "rent": [{"provider_name": f"Store {i}"} for i in range(7)],
+            }}},
+        }
+        providers = self.client.get("/api/movie/157336?region=in").json()["watch_providers"]
+        self.assertIn("watch/providers", tmdb_get.await_args.args[1]["append_to_response"])
+        self.assertEqual(providers["link"], link)
+        self.assertEqual(providers["free"][0]["logo_url"], main.TMDB_IMG_W92 + "/free.png")
+        self.assertEqual(providers["ads"][0]["name"], "Ad service")
+        self.assertEqual(len(providers["rent"]), 7)
+
+        missing = self.client.get("/api/movie/157336?region=GB").json()["watch_providers"]
+        self.assertEqual(missing["region"], "GB")
+        self.assertIsNone(missing["link"])
+        self.assertFalse(missing["rent"])
+
     def test_recommend_and_compare_routes(self) -> None:
         sim = self.client.get("/api/recommend/similar?tmdb_id=155&top_n=6")
         self.assertEqual(sim.status_code, 200)
